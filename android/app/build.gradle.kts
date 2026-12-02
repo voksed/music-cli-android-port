@@ -8,6 +8,7 @@ plugins {
 val appVersion = (findProperty("appVersion") as String?)?.takeIf { it.isNotBlank() } ?: "0.4.0"
 val appVersionCode = appVersion.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
     .let { (it.getOrElse(0) { 0 } * 10000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
+    .coerceAtLeast(1)
 
 android {
     namespace = "dev.musiccli"

@@ -79,8 +79,9 @@ jobs:
       - name: Version
         id: version
         run: |
+          # Release builds take the tag's version; other builds keep the one in build.gradle.kts.
           v="${RELEASE_VERSION#v}"
-          echo "version=${v:-0.0.0-dev}" >> "$GITHUB_OUTPUT"
+          echo "args=${v:+-PappVersion=$v}" >> "$GITHUB_OUTPUT"
       - name: Release signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -102,7 +103,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleRelease -PappVersion=${{ steps.version.outputs.version }}
+        run: ./gradlew --no-daemon assembleRelease ${{ steps.version.outputs.args }}
       - name: Prepare artifact
         run: |
           mkdir -p ../release-assets
