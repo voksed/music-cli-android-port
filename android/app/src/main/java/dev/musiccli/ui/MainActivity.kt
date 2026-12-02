@@ -1,0 +1,145 @@
+package dev.musiccli.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import dev.musiccli.App
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(SystemBarStyle.dark(Background.toArgb()), SystemBarStyle.dark(Surface.toArgb()))
+        super.onCreate(savedInstanceState)
+        App.get(this).player.connect()
+        setContent { MusicTheme { Root() } }
+    }
+}
+
+private val AUDIO_PERMISSION =
+    if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+
+@Composable
+private fun Root() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val app = App.instance
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var playerOpen by rememberSaveable { mutableStateOf(false) }
+    var hasAudio by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, AUDIO_PERMISSION) == PackageManager.PERMISSION_GRANTED)
+    }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted[AUDIO_PERMISSION] == true) hasAudio = true
+    }
+    val request = {
+        val wanted = mutableListOf(AUDIO_PERMISSION)
+        if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
+        // Saving downloads to Music/ needs it before scoped storage.
+        if (Build.VERSION.SDK_INT < 29) wanted += Manifest.permission.WRITE_EXTERNAL_STORAGE
+        permissions.launch(wanted.toTypedArray())
+    }
+    LaunchedEffect(Unit) {
+        if (!hasAudio) request()
+        app.updater.checkInBackground()
+    }
+
+    val snackbar = remember { SnackbarHostState() }
+    val status by app.player.status.collectAsState()
+    LaunchedEffect(status) {
+        status?.let {
+            app.player.clearStatus()
+            snackbar.showSnackbar(it)
+        }
+    }
+    val download by app.downloads.messages.collectAsState()
+    LaunchedEffect(download) {
+        download?.let {
+            app.downloads.consumeMessage()
+            snackbar.showSnackbar(it)
+        }
+    }
+
+    BackHandler(enabled = playerOpen) { playerOpen = false }
+
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = Background,
+            bottomBar = {
+                Column {
+                    MiniPlayer(onOpen = { playerOpen = true })
+                    NavigationBar(containerColor = Surface) {
+                        listOf(
+                            Triple("Локальные", Icons.Default.LibraryMusic, 0),
+                            Triple("YouTube Music", Icons.Default.PlayCircle, 1),
+                            Triple("Радио", Icons.Default.Radio, 2),
+                            Triple("Настройки", Icons.Default.Settings, 3),
+                        ).forEach { (label, icon, index) ->
+                            NavigationBarItem(
+                                selected = tab == index,
+                                onClick = { tab = index },
+                                icon = { Icon(icon, null) },
+                                label = { Text(label, maxLines = 1, fontSize = 11.sp) },
+                                colors = NavigationBarItemDefaults.colors(indicatorColor = Accent.copy(alpha = 0.18f), selectedIconColor = Accent),
+                            )
+                        }
+                    }
+                }
+            },
+        ) { padding ->
+            Box(Modifier.padding(padding)) {
+                when (tab) {
+                    0 -> LocalScreen(hasAudio, request)
+                    1 -> YtmScreen()
+                    2 -> RadioScreen()
+                    else -> SettingsScreen()
+                }
+            }
+        }
+        AnimatedVisibility(playerOpen, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+            PlayerScreen(onClose = { playerOpen = false })
+        }
+        UpdatePrompt()
+        // Above the player too, so messages show wherever the user is.
+        SnackbarHost(snackbar, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 140.dp))
+    }
+}

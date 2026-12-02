@@ -1,0 +1,325 @@
+package dev.musiccli.playback
+
+import android.content.ComponentName
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.MoreExecutors
+import dev.musiccli.App
+import dev.musiccli.lyrics.LyricsRequest
+import dev.musiccli.lyrics.LyricsState
+import dev.musiccli.ytm.BrowseTarget
+import dev.musiccli.ytm.YtmItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class NowPlaying(
+    val mediaId: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val artwork: String?,
+    val durationMs: Long,
+    val isRadio: Boolean,
+    val isYtm: Boolean,
+    val path: String?,
+)
+
+data class Progress(val positionMs: Long = 0, val durationMs: Long = 0, val bufferedMs: Long = 0)
+
+/** Where the endless queue continues from, like `RadioContinuation` in the Rust app. */
+private sealed class WaveSource {
+    data class Music(val target: BrowseTarget, val token: String) : WaveSource()
+    /** A YouTube mix playlist, extended by asking for it from the queue's last track. */
+    data class Mix(val playlistId: String) : WaveSource()
+}
+
+/** Fewer tracks than this from the YouTube Music radio means it is not offered here. */
+private const val MIN_WAVE = 3
+
+/**
+ * App-wide face of the playback service: a MediaController plus the state the screens need.
+ * Lives in the Application so the queue logic survives the activity being recreated.
+ */
+class PlayerHub(private val app: App) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var controller: MediaController? = null
+    private val pending = mutableListOf<(MediaController) -> Unit>()
+
+    private val _now = MutableStateFlow<NowPlaying?>(null)
+    val now: StateFlow<NowPlaying?> = _now
+    private val _playing = MutableStateFlow(false)
+    val playing: StateFlow<Boolean> = _playing
+    private val _buffering = MutableStateFlow(false)
+    val buffering: StateFlow<Boolean> = _buffering
+    private val _progress = MutableStateFlow(Progress())
+    val progress: StateFlow<Progress> = _progress
+    private val _shuffle = MutableStateFlow(false)
+    val shuffle: StateFlow<Boolean> = _shuffle
+    private val _repeat = MutableStateFlow(Player.REPEAT_MODE_OFF)
+    val repeat: StateFlow<Int> = _repeat
+    private val _queue = MutableStateFlow<List<MediaItem>>(emptyList())
+    val queue: StateFlow<List<MediaItem>> = _queue
+    private val _index = MutableStateFlow(0)
+    val index: StateFlow<Int> = _index
+    private val _lyrics = MutableStateFlow<LyricsState>(LyricsState.Unavailable)
+    val lyrics: StateFlow<LyricsState> = _lyrics
+    private val _status = MutableStateFlow<String?>(null)
+    val status: StateFlow<String?> = _status
+
+    private var wave: WaveSource? = null
+    private var waveLoading = false
+    private val waveTokens = mutableSetOf<String>()
+    private var lyricsJob: Job? = null
+    private var ticker: Job? = null
+
+    init {
+        // Playback errors also go to the snackbar: the player's own line is cleared on the next track.
+        scope.launch { PlaybackEvents.error.collect { message -> if (message != null) _status.value = message } }
+    }
+
+    fun connect() {
+        if (controller != null) return
+        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        future.addListener({
+            val c = runCatching { future.get() }.getOrNull() ?: return@addListener
+            controller = c
+            c.addListener(listener)
+            sync(c)
+            pending.forEach { it(c) }
+            pending.clear()
+        }, MoreExecutors.directExecutor())
+    }
+
+    private fun withController(block: (MediaController) -> Unit) {
+        val c = controller
+        if (c != null) block(c) else { pending += block; connect() }
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            sync(player)
+        }
+    }
+
+    private fun sync(p: Player) {
+        _playing.value = p.isPlaying
+        _buffering.value = p.playbackState == Player.STATE_BUFFERING
+        _shuffle.value = p.shuffleModeEnabled
+        _repeat.value = p.repeatMode
+        _index.value = p.currentMediaItemIndex
+        _queue.value = (0 until p.mediaItemCount).map { p.getMediaItemAt(it) }
+        val item = p.currentMediaItem
+        val prev = _now.value
+        _now.value = item?.let { describe(it, p.mediaMetadata) }
+        if (item != null && prev?.mediaId != item.mediaId) onTrackChanged(p)
+        updateProgress(p)
+        if (p.isPlaying && ticker?.isActive != true) {
+            ticker = scope.launch {
+                while (isActive) {
+                    controller?.let(::updateProgress)
+                    delay(100)
+                }
+            }
+        } else if (!p.isPlaying) ticker?.cancel()
+    }
+
+    private fun updateProgress(p: Player) {
+        val duration = p.duration.takeIf { it > 0 } ?: _now.value?.durationMs ?: 0
+        _progress.value = Progress(p.currentPosition.coerceAtLeast(0), duration, p.bufferedPosition)
+    }
+
+    private fun describe(item: MediaItem, live: MediaMetadata): NowPlaying {
+        val m = item.mediaMetadata
+        return NowPlaying(
+            mediaId = item.mediaId,
+            title = (m.title ?: live.title)?.toString() ?: "",
+            artist = (m.artist ?: live.artist)?.toString() ?: "",
+            album = m.albumTitle?.toString() ?: "",
+            artwork = m.artworkUri?.toString(),
+            durationMs = m.durationMs ?: 0,
+            isRadio = QueueEntry.isRadio(item),
+            isYtm = QueueEntry.isYtm(item),
+            path = m.extras?.getString(QueueEntry.EXTRA_PATH),
+        )
+    }
+
+    private fun onTrackChanged(p: Player) {
+        val now = _now.value ?: return
+        lyricsJob?.cancel()
+        if (now.isRadio) {
+            _lyrics.value = LyricsState.Unavailable
+        } else {
+            _lyrics.value = LyricsState.Loading
+            val (title, artist) = if (now.isYtm) cleanVideoTitle(now.title, now.artist) else now.title to now.artist
+            val req = LyricsRequest(now.mediaId, title, artist, now.album, now.durationMs.takeIf { it > 0 }, now.path)
+            lyricsJob = scope.launch {
+                _lyrics.value = withContext(Dispatchers.IO) { app.lyrics.load(req) }
+            }
+        }
+        maybeContinueWave(p)
+    }
+
+    // --- Commands -------------------------------------------------------------------------
+
+    fun play(items: List<MediaItem>, start: Int = 0) {
+        wave = null
+        waveTokens.clear()
+        startQueue(items, start)
+    }
+
+    private fun startQueue(items: List<MediaItem>, start: Int) {
+        if (items.isEmpty()) return
+        _status.value = null
+        withController { c ->
+            c.setMediaItems(items, start.coerceIn(0, items.size - 1), 0)
+            c.prepare()
+            c.play()
+        }
+    }
+
+    fun playYtm(items: List<YtmItem>, start: Int) {
+        val tracks = items.filterIsInstance<YtmItem.Track>()
+        val picked = items.getOrNull(start) as? YtmItem.Track ?: return
+        play(tracks.map { QueueEntry.ytm(it.track) }, tracks.indexOf(picked))
+    }
+
+    /**
+     * Starts "Моя волна" from a track: the YouTube Music radio for it, continued endlessly
+     * from the `next` endpoint as the queue runs out. Where that radio is empty for guests
+     * (regions without YouTube Music) the YouTube mix of the track takes its place.
+     * A seed that is already playing keeps playing; only what follows it is replaced.
+     */
+    fun startWave(target: BrowseTarget) {
+        _status.value = "Загружаю «Мою волну»…"
+        val seed = (target as? BrowseTarget.Watch)?.videoId
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val page = runCatching { app.catalog.page(target) }
+                    val tracks = page.getOrNull()?.shelves.orEmpty().flatMap { it.items }.filterIsInstance<YtmItem.Track>()
+                    val token = page.getOrNull()?.shelves?.firstNotNullOfOrNull { it.continuation }
+                    if (tracks.size >= MIN_WAVE || seed == null) {
+                        tracks to token?.let { WaveSource.Music(target, it) }
+                    } else {
+                        val mix = "RD$seed"
+                        (tracks + app.innerTube.youtubeMix(seed, mix)) to WaveSource.Mix(mix)
+                    }
+                }
+            }
+            result.onSuccess { (found, source) ->
+                val tracks = found.distinctBy { it.track.videoId }.map { QueueEntry.ytm(it.track) }
+                if (tracks.isEmpty()) {
+                    _status.value = "«Моя волна» не вернула треки"
+                    return@onSuccess
+                }
+                waveTokens.clear()
+                wave = source
+                _status.value = null
+                withController { c ->
+                    val current = c.currentMediaItem
+                    if (current != null && current.mediaId == tracks.first().mediaId) {
+                        val index = c.currentMediaItemIndex
+                        c.removeMediaItems(index + 1, c.mediaItemCount)
+                        c.removeMediaItems(0, index)
+                        c.addMediaItems(tracks.drop(1))
+                        if (!c.isPlaying) c.play()
+                    } else {
+                        c.setMediaItems(tracks, 0, 0)
+                        c.prepare()
+                        c.play()
+                    }
+                    maybeContinueWave(c)
+                }
+            }.onFailure { _status.value = it.message ?: "«Моя волна» недоступна" }
+        }
+    }
+
+    private fun maybeContinueWave(p: Player) {
+        val source = wave ?: return
+        if (waveLoading || p.mediaItemCount - p.currentMediaItemIndex > 3) return
+        val lastVideo = QueueEntry.videoId(p.getMediaItemAt(p.mediaItemCount - 1)) ?: return
+        waveLoading = true
+        if (source is WaveSource.Music) waveTokens += source.token
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    when (source) {
+                        is WaveSource.Music -> {
+                            val page = app.catalog.page(source.target, source.token)
+                            val next = page.shelves.firstNotNullOfOrNull { it.continuation }
+                                ?.takeIf { it !in waveTokens }?.let { WaveSource.Music(source.target, it) }
+                            val tracks = page.shelves.flatMap { it.items }.filterIsInstance<YtmItem.Track>()
+                            if (tracks.isEmpty() && source.target is BrowseTarget.Watch) {
+                                // The radio ran dry: carry on with the YouTube mix of the last track.
+                                val mix = "RD$lastVideo"
+                                app.innerTube.youtubeMix(lastVideo, mix) to WaveSource.Mix(mix)
+                            } else tracks to next
+                        }
+                        is WaveSource.Mix -> app.innerTube.youtubeMix(lastVideo, source.playlistId) to source
+                    }
+                }
+            }
+            waveLoading = false
+            result.onSuccess { (tracks, next) ->
+                val c = controller ?: return@onSuccess
+                val known = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }.toSet()
+                val fresh = tracks.map { QueueEntry.ytm(it.track) }.filter { it.mediaId !in known }.distinctBy { it.mediaId }
+                c.addMediaItems(fresh)
+                wave = if (fresh.isEmpty() && next is WaveSource.Mix) null else next
+                if (fresh.isEmpty() && wave == null) _status.value = "Новых треков в продолжении «Моей волны» нет"
+            }.onFailure { _status.value = "Продолжение «Моей волны» недоступно" }
+        }
+    }
+
+    fun toggle() = withController { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } }
+    fun next() = withController { it.seekToNextMediaItem() }
+    fun previous() = withController { it.seekToPrevious() }
+    fun seekTo(ms: Long) = withController { it.seekTo(ms) }
+    fun seekBy(ms: Long) = withController { it.seekTo((it.currentPosition + ms).coerceAtLeast(0)) }
+    fun skipTo(index: Int) = withController { it.seekToDefaultPosition(index); it.play() }
+    fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+    fun cycleRepeat() = withController {
+        it.repeatMode = when (it.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun say(message: String) { _status.value = message }
+
+    fun clearStatus() { _status.value = null }
+}
+
+/**
+ * YouTube video titles carry noise that lrclib does not: "Artist - Song (Official Video) ft. X".
+ * Returns the bare song title and the artist (taken from the title when the channel is not one).
+ */
+internal fun cleanVideoTitle(title: String, channel: String): Pair<String, String> {
+    var t = title
+    var artist = channel.removeSuffix(" - Topic").removeSuffix("VEVO")
+    val dash = Regex("""\s[-–—]\s""").find(t)
+    if (dash != null) {
+        val left = t.substring(0, dash.range.first).trim()
+        val right = t.substring(dash.range.last + 1).trim()
+        if (right.isNotEmpty()) {
+            if (left.filterNot { it == 32.toChar() }.contains(artist.filterNot { it == 32.toChar() }, ignoreCase = true) || artist.isBlank() || artist.contains("YouTube")) artist = left
+            t = right
+        }
+    }
+    t = t.replace(Regex("""\s*[(\[][^)\]]*(official|video|audio|lyric|visuali[sz]er|remaster|hd|4k|mv|clip|live)[^)\]]*[)\]]""", RegexOption.IGNORE_CASE), "")
+    t = t.replace(Regex("""\s+(ft\.?|feat\.?|featuring)\s.*$""", RegexOption.IGNORE_CASE), "")
+    return t.trim().ifEmpty { title } to artist.trim()
+}
