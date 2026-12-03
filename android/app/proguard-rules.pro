@@ -3,3 +3,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+# The BotGuard / solver WebViews call back into Kotlin through these.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

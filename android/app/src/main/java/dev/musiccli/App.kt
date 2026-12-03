@@ -27,7 +27,10 @@ class App : Application() {
     val lyrics by lazy { LyricsRepository(http, cacheDir) }
     val settings by lazy { Settings(getSharedPreferences("settings", MODE_PRIVATE)) }
     val player by lazy { PlayerHub(this) }
-    val downloads by lazy { Downloader(this, http, innerTube) }
+    val youtubeWeb by lazy { dev.musiccli.ytm.YouTubeWeb(this, http) }
+    val sabr by lazy { dev.musiccli.ytm.SabrStream(http, youtubeWeb) }
+    val sabrCache by lazy { dev.musiccli.playback.SabrCache(java.io.File(cacheDir, "sabr"), sabr) }
+    val downloads by lazy { Downloader(this, http, innerTube, sabr) }
     val updater by lazy { dev.musiccli.update.Updater(this, http, getSharedPreferences("update", MODE_PRIVATE)) }
 
     override fun onCreate() {

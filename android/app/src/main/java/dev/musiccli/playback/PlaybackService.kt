@@ -54,6 +54,8 @@ object PlaybackEvents {
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var retriedMediaId: String? = null
+    /** Tracks whose SABR stream failed: they play from a direct URL instead. */
+    private val sabrFailed = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val scope = kotlinx.coroutines.MainScope()
     private var outputJob: kotlinx.coroutines.Job? = null
     private var lastRate: Int? = null
@@ -68,11 +70,17 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val app = App.get(this)
         val http = OkHttpDataSource.Factory(app.http).setUserAgent("music-cli-android/0.3")
-        val upstream = ChunkedDataSource.Factory(DefaultDataSource.Factory(this, http))
-        // `ytm://<videoId>` is resolved to a fresh googlevideo URL each time the source opens.
+        val upstream = SchemeRoutingDataSource.Factory(
+            SabrDataSource.Factory(app.sabrCache),
+            ChunkedDataSource.Factory(DefaultDataSource.Factory(this, http)),
+        )
+        // `ytm://<videoId>` streams over SABR like youtube.com does; if that fails for a track,
+        // it falls back to a direct URL (which YouTube may cut after the first MiB).
         val resolving = ResolvingDataSource.Factory(upstream) { spec: DataSpec ->
             if (spec.uri.scheme != "ytm") return@Factory spec
-            val audio = app.innerTube.resolve(spec.uri.host ?: "")
+            val id = spec.uri.host ?: ""
+            if (id !in sabrFailed) return@Factory spec.withUri(android.net.Uri.parse("sabr://$id"))
+            val audio = app.innerTube.resolve(id)
             spec.withUri(android.net.Uri.parse(audio.url))
                 .withAdditionalHeaders(mapOf("User-Agent" to dev.musiccli.ytm.InnerTube.PLAYER_USER_AGENT))
         }
@@ -131,7 +139,19 @@ class PlaybackService : MediaSessionService() {
         override fun onPlayerError(error: PlaybackException) {
             val item = player.currentMediaItem
             val httpCode = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-            val poLimit = generateSequence<Throwable>(error) { it.cause }.any { it is PoTokenLimit }
+            val chain = generateSequence<Throwable>(error) { it.cause }.toList()
+            val sabrError = chain.firstOrNull { it is SabrUnavailable || it is dev.musiccli.ytm.SabrStream.SabrException }
+            val videoId = QueueEntry.videoId(item)
+            if (sabrError != null && videoId != null && sabrFailed.add(videoId)) {
+                android.util.Log.w("Playback", "SABR failed for $videoId, using direct URL", sabrError)
+                PlaybackEvents.error.value = "SABR: ${sabrError.message?.removePrefix("SABR недоступен: ")}"
+                val position = player.currentPosition
+                player.prepare()
+                player.seekTo(position)
+                player.play()
+                return
+            }
+            val poLimit = chain.any { it is PoTokenLimit }
             // A googlevideo URL that expired mid-track: drop it and resolve once more from the same spot.
             if (!poLimit && QueueEntry.isYtm(item) && httpCode in setOf(403, 410) && retriedMediaId != item?.mediaId) {
                 retriedMediaId = item?.mediaId

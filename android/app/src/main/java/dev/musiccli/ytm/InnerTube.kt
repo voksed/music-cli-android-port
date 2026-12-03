@@ -199,7 +199,7 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
      * A guest visitor id. Without one the ANDROID_VR player answers "Sign in to confirm
      * you're not a bot" from many networks; yt-dlp sends it for the same reason.
      */
-    private fun visitor(): String? {
+    internal fun visitor(): String? {
         visitorData?.let { return it }
         return runCatching { call("browse", JSONObject().put("browseId", "FEmusic_home"), null) }.getOrNull()
             .let { visitorData }
