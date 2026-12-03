@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -83,6 +84,11 @@ class PlayerHub(private val app: App) {
     private val _lyricsOffset = MutableStateFlow(0L)
     val lyricsOffset: StateFlow<Long> = _lyricsOffset
 
+    /** The lyrics line by line in the chosen language, or null. */
+    private val _translation = MutableStateFlow<List<String>?>(null)
+    val translation: StateFlow<List<String>?> = _translation
+    private val translator by lazy { dev.musiccli.lyrics.Translator(app.http) }
+
     fun shiftLyrics(deltaMs: Long) { _lyricsOffset.value = (_lyricsOffset.value + deltaMs).coerceIn(-30_000, 30_000) }
 
     private val _status = MutableStateFlow<String?>(null)
@@ -105,6 +111,20 @@ class PlayerHub(private val app: App) {
         }
         // Playback errors also go to the snackbar: the player's own line is cleared on the next track.
         scope.launch { PlaybackEvents.error.collect { message -> if (message != null) _status.value = message } }
+        scope.launch {
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            kotlinx.coroutines.flow.combine(lyrics, app.settings.translateTo.flow) { l, lang -> l to lang }.collectLatest { (l, lang) ->
+                _translation.value = null
+                val lines = when (l) {
+                    is LyricsState.Synced -> l.lines.map { it.text }
+                    is LyricsState.Plain -> l.lines
+                    else -> return@collectLatest
+                }
+                if (lang.isEmpty() || lines.isEmpty()) return@collectLatest
+                val key = _now.value?.mediaId ?: return@collectLatest
+                _translation.value = withContext(Dispatchers.IO) { translator.translate(key, lines, lang) }
+            }
+        }
         // The home-screen widget follows the player.
         scope.launch {
             kotlinx.coroutines.flow.combine(now, playing) { n, p -> n to p }.collect { (n, p) ->

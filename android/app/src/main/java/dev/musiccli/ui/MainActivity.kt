@@ -56,7 +56,42 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         App.get(this).player.connect()
         if (savedInstanceState == null) takeLink(intent)
-        setContent { MusicTheme { Root() } }
+        androidx.core.content.ContextCompat.registerReceiver(this, unlocked,
+            android.content.IntentFilter(android.content.Intent.ACTION_USER_PRESENT), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        setContent {
+            MusicTheme {
+                val lockLyrics by App.instance.settings.lockLyrics.flow.collectAsState()
+                if (locked && lockLyrics) LockLyrics(onUnlock = ::unlock) else Root()
+            }
+        }
+    }
+
+    /** True while the activity is shown over the lock screen. */
+    private var locked by mutableStateOf(false)
+    private val unlocked = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: android.content.Intent) { locked = false }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Over the lock screen only when the lyrics are wanted there, and then only the lyrics.
+        val show = App.get(this).settings.lockLyrics.value
+        if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(show)
+        else @Suppress("DEPRECATION") if (show) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+            else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+        locked = getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+    }
+
+    private fun unlock() {
+        val keyguard = getSystemService(android.app.KeyguardManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26 && keyguard != null) keyguard.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() { locked = false }
+        }) else locked = false
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(unlocked)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

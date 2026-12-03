@@ -108,3 +108,23 @@ private fun SoundToggle(title: String, hint: String, value: Boolean, set: (Boole
         Switch(value, set, enabled = enabled)
     }
 }
+
+/** Lyrics: word highlight, the lock screen, translation. */
+@Composable
+fun LyricsSettings() {
+    val s = App.instance.settings
+    val karaoke by s.karaoke.flow.collectAsState()
+    val lock by s.lockLyrics.flow.collectAsState()
+    val lang by s.translateTo.flow.collectAsState()
+    SoundToggle("Караоке", "Слова текущей строки подсвечиваются по мере пения", karaoke, s.karaoke::set)
+    SoundToggle("Текст на экране блокировки", "Если экран погас, пока приложение было открыто, поверх блокировки — текущая строка и кнопки, без доступа к библиотеке",
+        lock, s.lockLyrics::set)
+    Text("Перевод текста", modifier = Modifier.padding(top = 8.dp))
+    Text("Под каждой строкой — перевод (Google Translate). Песни на этом же языке не переводятся", color = Muted, fontSize = 13.sp)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = lang.isEmpty(), onClick = { s.translateTo.set("") }, label = { Text("Выкл") })
+        dev.musiccli.lyrics.TRANSLATE_LANGUAGES.forEach { (code, name) ->
+            FilterChip(selected = lang == code, onClick = { s.translateTo.set(code) }, label = { Text(name) })
+        }
+    }
+}

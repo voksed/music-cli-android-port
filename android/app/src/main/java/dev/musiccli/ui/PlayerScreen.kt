@@ -399,12 +399,18 @@ private fun LyricsView() {
     val state by hub.lyrics.collectAsState()
     val position = rememberLyricsPosition()
     val offset by hub.lyricsOffset.collectAsState()
+    val translation by hub.translation.collectAsState()
+    val karaokeOn by App.instance.settings.karaoke.flow.collectAsState()
     when (val s = state) {
         LyricsState.Loading -> CenterMessage("Ищу текст…", loading = true)
         LyricsState.Instrumental -> CenterMessage("♪ Инструментал ♪")
         LyricsState.Unavailable -> CenterMessage("Текст не найден")
         is LyricsState.Plain -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 24.dp)) {
-            items(s.lines.size) { i -> Text(s.lines[i], fontSize = 18.sp, modifier = Modifier.padding(vertical = 4.dp)) }
+            items(s.lines.size) { i ->
+                Text(s.lines[i], fontSize = 18.sp, modifier = Modifier.padding(top = 4.dp))
+                translation?.getOrNull(i)?.takeIf { it.isNotBlank() }?.let { Text(it, color = Muted, fontSize = 14.sp) }
+                Spacer(Modifier.height(4.dp))
+            }
             item { Text("Источник: ${s.source}", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 16.dp)) }
         }
         is LyricsState.Synced -> Column(Modifier.fillMaxSize()) {
@@ -430,8 +436,11 @@ private fun LyricsView() {
                         val scale by androidx.compose.animation.core.animateFloatAsState(
                             if (isActive) 1.18f else 1f, androidx.compose.animation.core.tween(160), label = "scale",
                         )
+                        val text = line.text.ifBlank { "♪" }
                         Text(
-                            line.text.ifBlank { "♪" },
+                            if (isActive && karaokeOn && line.text.isNotBlank())
+                                karaoke(text, lineProgress(s.lines, i, position.longValue), Accent, MaterialTheme.colorScheme.onBackground)
+                            else androidx.compose.ui.text.AnnotatedString(text),
                             color = color,
                             fontSize = 20.sp,
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
@@ -443,6 +452,10 @@ private fun LyricsView() {
                                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                                 },
                         )
+                        translation?.getOrNull(i)?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, color = Muted.copy(alpha = if (isActive) 1f else 0.7f), fontSize = 15.sp,
+                                modifier = Modifier.padding(bottom = 6.dp))
+                        }
                     }
                 }
             }
@@ -473,7 +486,7 @@ private const val LYRICS_LEAD_MS = 150L
  * (reports come every 100 ms), plus the user's shift and a small lead.
  */
 @Composable
-private fun rememberLyricsPosition(): androidx.compose.runtime.MutableLongState {
+internal fun rememberLyricsPosition(): androidx.compose.runtime.MutableLongState {
     val hub = App.instance.player
     val progress by hub.progress.collectAsState()
     val playing by hub.playing.collectAsState()

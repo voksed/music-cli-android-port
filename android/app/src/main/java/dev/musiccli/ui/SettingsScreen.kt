@@ -164,6 +164,9 @@ fun SettingsScreen() {
         output?.let { Text(it, color = Muted, fontSize = 13.sp) }
         SoundSettings()
 
+        Section("Тексты")
+        LyricsSettings()
+
         Section("Обновления")
         val updater = app.updater
         val updateState by updater.state.collectAsState()
