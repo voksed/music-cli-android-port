@@ -61,6 +61,7 @@ class SabrStream(baseClient: OkHttpClient, private val web: YouTubeWeb) {
             .execute().use { JSONObject(it.body?.string().orEmpty()) }
         val status = root.ptr("/playabilityStatus/status") as? String
         if (status != "OK") throw SabrException("YouTube: ${(root.ptr("/playabilityStatus/reason") as? String) ?: status}")
+        dev.musiccli.playback.Sound.noteLoudness(videoId, root)
         val url = root.ptr("/streamingData/serverAbrStreamingUrl") as? String ?: throw SabrException("нет SABR-адреса")
         val config = root.ptr("/playerConfig/mediaCommonConfig/mediaUstreamerRequestConfig/videoPlaybackUstreamerConfig") as? String
             ?: throw SabrException("нет ustreamer-конфига")

@@ -98,6 +98,7 @@ class PlaybackService : MediaSessionService() {
         outputJob = scope.launch {
             settings.bitPerfect.collect { applyOutput(player) }
         }
+        Sound.attach(player, settings, scope)
 
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -200,6 +201,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         scope.cancel()
+        Sound.release()
         session?.run {
             player.release()
             release()

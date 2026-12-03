@@ -162,6 +162,7 @@ fun SettingsScreen() {
             bitPerfect, settings::setBitPerfect, enabled = BitPerfect.supported,
         )
         output?.let { Text(it, color = Muted, fontSize = 13.sp) }
+        SoundSettings()
 
         Section("Обновления")
         val updater = app.updater

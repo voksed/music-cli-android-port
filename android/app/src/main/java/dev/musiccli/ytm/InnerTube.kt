@@ -466,6 +466,7 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
         } catch (e: Exception) {
             throw IOException("Не удалось получить поток YouTube: ${e.message}", e)
         }
+        dev.musiccli.playback.Sound.noteLoudness(videoId, root)
         val audio = directAudio(root, preferM4a)?.copy(details = Details(
             title = root.ptr("/videoDetails/title") as? String,
             author = (root.ptr("/videoDetails/author") as? String)?.removeSuffix(" - Topic"),

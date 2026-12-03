@@ -386,15 +386,13 @@ class PlayerHub(private val app: App) {
         sleepJob = scope.launch {
             delay((at - System.currentTimeMillis() - FADE_MS).coerceAtLeast(0))
             // Fade out over the last seconds rather than cutting off.
-            val c = controller
-            val start = c?.volume ?: 1f
             val steps = 40
             for (i in 1..steps) {
-                c?.volume = start * (1f - i.toFloat() / steps)
+                Sound.sleepGain.value = 1f - i.toFloat() / steps
                 delay(FADE_MS / steps)
             }
-            c?.pause()
-            c?.volume = start
+            controller?.pause()
+            Sound.sleepGain.value = 1f
             _sleep.value = null
             _status.value = "Таймер сна: музыка остановлена"
         }
@@ -415,7 +413,7 @@ class PlayerHub(private val app: App) {
         sleepJob?.cancel()
         sleepJob = null
         sleepAfterTrack = false
-        if (_sleep.value != null) controller?.volume = 1f
+        Sound.sleepGain.value = 1f
         _sleep.value = null
     }
 
