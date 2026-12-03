@@ -123,21 +123,30 @@ fun SettingsScreen() {
         )
         busy?.let { Text(it, color = Accent) }
         if (session.signedIn) {
-            OutlinedButton(onClick = {
+            OutlinedButton(shape = pill(), onClick = {
                 app.accounts.set(Session.Guest)
                 android.webkit.CookieManager.getInstance().removeAllCookies(null)
             }) { Text("Выйти") }
         } else {
-            FilledTonalButton(onClick = { webLogin.launch(Intent(context, LoginActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(shape = pill(), onClick = { webLogin.launch(Intent(context, LoginActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Войти через Google")
             }
-            OutlinedButton(onClick = { cookiesFile.launch(arrayOf("text/plain", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(shape = pill(), onClick = { cookiesFile.launch(arrayOf("text/plain", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Импорт cookies.txt")
             }
-            OutlinedButton(onClick = { oauthOpen = true }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(shape = pill(), onClick = { oauthOpen = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Войти по коду (OAuth, свой client_id)")
             }
         }
+
+        Section("Вид")
+        val terminal by settings.terminal.flow.collectAsState()
+        Toggle("Терминал (ASCII)", "Весь интерфейс текстом моноширинным шрифтом, как в терминальном плеере. " +
+            "Обложка в ASCII, визуализатор столбиками из символов", terminal, { on ->
+            settings.terminal.set(on)
+            if (on) { settings.setStyle(CoverStyle.ASCII); settings.setVisualizer(dev.musiccli.VisualizerMode.BARS) }
+            else settings.setStyle(CoverStyle.HD)
+        })
 
         Section("Обложка и визуализатор")
         Choice("Стиль", CoverStyle.entries, style, { it.label }, settings::setStyle)
@@ -161,30 +170,30 @@ fun SettingsScreen() {
         Text("Версия ${updater.currentVersion} · github.com/${dev.musiccli.update.Updater.REPO}", color = Muted, fontSize = 13.sp)
         Toggle("Проверять при запуске", "Раз в 6 часов смотреть новые релизы на GitHub", autoUpdate, updater::setAuto)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { updater.check() }) { Text("Проверить сейчас") }
+            OutlinedButton(shape = pill(), onClick = { updater.check() }) { Text("Проверить сейчас") }
             (updateState as? dev.musiccli.update.UpdateState.Available)?.let { s ->
-                FilledTonalButton(onClick = { if (updater.ensureInstallAllowed()) updater.install(s.release) }) { Text("Обновить до ${s.release.version}") }
+                FilledTonalButton(shape = pill(), onClick = { if (updater.ensureInstallAllowed()) updater.install(s.release) }) { Text("Обновить до ${s.release.version}") }
             }
         }
         updateStatusText(updateState)?.let { Text(it, color = Muted, fontSize = 13.sp) }
 
         Section("Хранилище")
-        OutlinedButton(onClick = {
+        OutlinedButton(shape = pill(), onClick = {
             File(context.cacheDir, "lyrics").deleteRecursively()
             app.player.say("Кэш текстов очищен")
         }) { Text("Очистить кэш текстов") }
-        OutlinedButton(onClick = {
+        OutlinedButton(shape = pill(), onClick = {
             app.history.clear()
             app.playLog.clear()
             app.recommender.invalidate()
             app.player.say("История прослушиваний и итоги очищены: рекомендации начнутся заново")
         }) { Text("Очистить историю и рекомендации") }
-        OutlinedButton(onClick = {
+        OutlinedButton(shape = pill(), onClick = {
             app.dislikes.clear()
             app.recommender.invalidate()
             app.player.say("Список «Не рекомендовать» очищен")
         }) { Text("Очистить «Не рекомендовать»") }
-        OutlinedButton(onClick = {
+        OutlinedButton(shape = pill(), onClick = {
             app.searchHistory.clear()
             app.player.say("История поиска очищена")
         }) { Text("Очистить историю поиска") }

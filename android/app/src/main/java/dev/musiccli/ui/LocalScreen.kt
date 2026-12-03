@@ -76,7 +76,7 @@ fun LocalScreen(hasPermission: Boolean, onRequestPermission: () -> Unit) {
 
     if (!hasPermission) {
         CenterMessage("Нужен доступ к аудиофайлам, чтобы показать твою музыку") {
-            FilledTonalButton(onClick = onRequestPermission) { Text("Разрешить") }
+            FilledTonalButton(shape = pill(), onClick = onRequestPermission) { Text("Разрешить") }
         }
         return
     }
@@ -103,13 +103,13 @@ fun LocalScreen(hasPermission: Boolean, onRequestPermission: () -> Unit) {
                         DropdownMenuItem(text = { Text(mode.label) }, onClick = { app.settings.setSort(mode); menu = false })
                     }
                 }
-                IconButton(onClick = { vm.reversed.value = !reversed }) { Icon(Icons.Default.SwapVert, "Обратный порядок") }
+                IconOrTerm(Icons.Default.SwapVert, if (reversed) "z-a" else "a-z", "Обратный порядок") { vm.reversed.value = !reversed }
             }
         }
 
         if (all.isEmpty()) {
             CenterMessage("На устройстве не найдено аудиофайлов длиннее 15 секунд") {
-                FilledTonalButton(onClick = { vm.scan() }) { Text("Обновить") }
+                FilledTonalButton(shape = pill(), onClick = { vm.scan() }) { Text("Обновить") }
             }
             return@Column
         }
@@ -140,8 +140,8 @@ fun LocalScreen(hasPermission: Boolean, onRequestPermission: () -> Unit) {
 private fun PlayButtons(onPlay: () -> Unit, onShuffle: () -> Unit, count: Int) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(tracksLabel(count), color = Muted, modifier = Modifier.weight(1f))
-        IconButton(onClick = onShuffle) { Icon(Icons.Default.Shuffle, "Перемешать") }
-        IconButton(onClick = onPlay) { Icon(Icons.Default.PlayArrow, "Играть") }
+        IconOrTerm(Icons.Default.Shuffle, "shf", "Перемешать", onShuffle)
+        IconOrTerm(Icons.Default.PlayArrow, ">", "Играть", onPlay)
     }
 }
 

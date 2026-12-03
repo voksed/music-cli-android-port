@@ -40,10 +40,11 @@ fun SleepButton() {
     }
     val left = sleep?.takeIf { it != SLEEP_END_OF_TRACK }?.let { ((it - now) / 60_000 + 1).coerceAtLeast(1) }
     Box(contentAlignment = Alignment.BottomCenter) {
-        IconButton(onClick = { open = true }) {
+        if (Term.on) TermButton(if (left != null) "${left}m" else if (sleep != null) "end" else "zzz", "Таймер сна", active = sleep != null) { open = true }
+        else IconButton(onClick = { open = true }) {
             Icon(Icons.Default.Bedtime, "Таймер сна", tint = if (sleep != null) Accent else MaterialTheme.colorScheme.onBackground)
         }
-        if (sleep != null) Text(if (left != null) "$left" else "трек", color = Accent, fontSize = 9.sp)
+        if (sleep != null && !Term.on) Text(if (left != null) "$left" else "трек", color = Accent, fontSize = 9.sp)
     }
     if (open) AlertDialog(
         onDismissRequest = { open = false },

@@ -52,7 +52,8 @@ fun CoverButton(n: NowPlaying) {
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
-    IconButton(onClick = { open = true }) { Icon(Icons.Default.AddPhotoAlternate, "Обложка") }
+    if (Term.on) TermButton("img", "Обложка") { open = true }
+    else IconButton(onClick = { open = true }) { Icon(Icons.Default.AddPhotoAlternate, "Обложка") }
     if (!open) return
 
     val trackKey = covers.trackKey(n.mediaId)

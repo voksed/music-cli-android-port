@@ -66,7 +66,7 @@ fun ImportDialog(onDismiss: () -> Unit) {
                     placeholder = { Text("https://open.spotify.com/playlist/…") })
                 OutlinedTextField(name, { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("Название (необязательно)") })
-                OutlinedButton(onClick = { pickFile.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) }) {
+                OutlinedButton(shape = pill(), onClick = { pickFile.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) }) {
                     Icon(Icons.Default.FileOpen, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Файл CSV или TXT")

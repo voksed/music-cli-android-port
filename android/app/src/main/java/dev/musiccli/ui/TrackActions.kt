@@ -77,7 +77,8 @@ fun TrackMenu(
     var open by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Действия", tint = Muted) }
+        if (Term.on) TermButton("...", "Действия") { open = true }
+        else IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "Действия", tint = Muted) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
                 text = { Text("Моя волна от трека") },

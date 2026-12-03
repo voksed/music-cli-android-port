@@ -101,6 +101,22 @@ fun MiniPlayer(onOpen: () -> Unit) {
     val progress by hub.progress.collectAsState()
     val icy by PlaybackEvents.icyTitle.collectAsState()
     val n = now ?: return
+    if (Term.on) {
+        Column(Modifier.fillMaxWidth().background(Surface).clickable(onClick = onOpen).padding(horizontal = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text((if (playing) "> " else "| ") + (if (n.isRadio) icy ?: n.title else n.title) +
+                    (if (n.artist.isNotBlank()) " — " + n.artist else ""),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), color = OnBackground)
+                TermButton(if (playing) "||" else " >", "Пауза / пуск", onClick = hub::toggle)
+                TermButton(">|", "Следующий", onClick = hub::next)
+            }
+            if (!n.isRadio && progress.durationMs > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                AsciiBar(progress.positionMs.toFloat() / progress.durationMs, Modifier.weight(1f), size = 11.sp)
+                Text(" ${formatTime(progress.positionMs)}/${formatTime(progress.durationMs)}", color = Muted, fontSize = 11.sp)
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().background(Surface).clickable(onClick = onOpen)) {
         if (!n.isRadio && progress.durationMs > 0) {
             LinearProgressIndicator(
@@ -147,7 +163,7 @@ fun PlayerScreen(onClose: () -> Unit) {
     Column(
         Modifier.fillMaxSize()
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-            .background(Brush.verticalGradient(listOf(Color(0xFF13201C), Background, Background)))
+            .background(if (Term.on) Brush.verticalGradient(listOf(Background, Background)) else Brush.verticalGradient(listOf(Color(0xFF13201C), Background, Background)))
             .statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -207,6 +223,11 @@ fun PlayerScreen(onClose: () -> Unit) {
 
 @Composable
 private fun ToggleIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, active: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    if (Term.on) {
+        val short = when (label) { "Текст" -> "txt"; "Zen" -> "zen"; "Очередь" -> "que"; "Перемешать" -> "shf"; else -> label.take(3).lowercase() }
+        TermButton(short, label, active = active, enabled = enabled, onClick = onClick)
+        return
+    }
     val tint by animateColorAsState(if (active) Accent else MaterialTheme.colorScheme.onBackground, label = "tint")
     IconButton(onClick = onClick, enabled = enabled) { Icon(icon, label, tint = if (enabled) tint else Muted.copy(alpha = 0.4f)) }
 }
@@ -244,6 +265,15 @@ private fun SeekBar() {
     var dragging by remember { mutableStateOf<Float?>(null) }
     val duration = progress.durationMs.coerceAtLeast(1)
     val value = dragging ?: (progress.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+    if (Term.on) {
+        AsciiBar(value, onSeek = { hub.seekTo((it * duration).toLong()) }, onDrag = { dragging = it })
+        Row(Modifier.fillMaxWidth()) {
+            Text(formatTime((value * duration).toLong()), color = Muted, style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.weight(1f))
+            Text(formatTime(progress.durationMs), color = Muted, style = MaterialTheme.typography.labelSmall)
+        }
+        return
+    }
     Slider(
         value = value,
         onValueChange = { dragging = it },
@@ -262,6 +292,17 @@ private fun Controls(playing: Boolean, buffering: Boolean, live: Boolean) {
     val hub = App.instance.player
     val shuffle by hub.shuffle.collectAsState()
     val repeat by hub.repeat.collectAsState()
+    if (Term.on) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            TermButton("shf", "Перемешать", active = shuffle, enabled = !live, onClick = hub::toggleShuffle)
+            TermButton("|<", "Предыдущий", size = 20.sp, onClick = hub::previous)
+            TermButton(if (buffering) "..." else if (playing) "||" else " >", "Пауза / пуск", active = true, size = 26.sp, onClick = hub::toggle)
+            TermButton(">|", "Следующий", size = 20.sp, onClick = hub::next)
+            TermButton(when (repeat) { Player.REPEAT_MODE_ONE -> "rp1"; Player.REPEAT_MODE_ALL -> "rep"; else -> "rep" }, "Повтор",
+                active = repeat != Player.REPEAT_MODE_OFF, onClick = hub::cycleRepeat)
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         ToggleIcon(Icons.Default.Shuffle, "Перемешать", shuffle, enabled = !live, onClick = hub::toggleShuffle)
         IconButton(onClick = hub::previous, modifier = Modifier.size(56.dp)) { Icon(Icons.Default.SkipPrevious, "Предыдущий", Modifier.size(36.dp)) }
@@ -307,7 +348,8 @@ private fun CoverWithVisualizer(n: NowPlaying, playing: Boolean) {
         val coverSide = if (ring) side * 0.68f else side * 0.88f
         if (vis == VisualizerMode.RING) RingSpectrum(Modifier.fillMaxSize(), coverSide, levels)
         CoverArt(n.artwork, style, coverMode, angle, coverSide)
-        if (vis == VisualizerMode.BARS) BarsSpectrum(Modifier.fillMaxWidth().fillMaxHeight(0.22f).align(Alignment.BottomCenter), levels)
+        if (vis == VisualizerMode.BARS && Term.on) AsciiSpectrum(levels, Modifier.align(Alignment.BottomCenter), rows = 6, size = 12.sp)
+        else if (vis == VisualizerMode.BARS) BarsSpectrum(Modifier.fillMaxWidth().fillMaxHeight(0.22f).align(Alignment.BottomCenter), levels)
     }
 }
 

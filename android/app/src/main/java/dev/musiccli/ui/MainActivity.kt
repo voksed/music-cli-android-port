@@ -138,7 +138,7 @@ private fun Root() {
             bottomBar = {
                 Column {
                     MiniPlayer(onOpen = { playerOpen = true })
-                    NavigationBar(containerColor = Surface) {
+                    if (Term.on) TermTabs(tab) { tab = it } else NavigationBar(containerColor = Surface) {
                         listOf(
                             Triple("Локальные", Icons.Default.LibraryMusic, 0),
                             Triple("YouTube Music", Icons.Default.PlayCircle, 1),

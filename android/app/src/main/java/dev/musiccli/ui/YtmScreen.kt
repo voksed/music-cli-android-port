@@ -236,7 +236,7 @@ fun YtmScreen() {
         if (focused && (typing || input.isEmpty())) SearchSuggestions(input) { submit(it) }
         inputError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp)) }
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (stack.size > 1) IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
+            if (stack.size > 1) IconOrTerm(Icons.AutoMirrored.Filled.ArrowBack, "<", "Назад") { vm.back() }
             val sections = buildList {
                 add("Главная" to BrowseTarget.Home)
                 add("Навигатор" to BrowseTarget.Explore)
@@ -251,7 +251,7 @@ fun YtmScreen() {
                     FilterChip(selected = entry.section == target && stack.size == 1, onClick = { vm.section(target) }, label = { Text(label) })
                 }
             }
-            FilledTonalButton(onClick = {
+            FilledTonalButton(shape = pill(), onClick = {
                 if (session is Session.Cookies) app.player.startWave(BrowseTarget.Wave)
                 else app.player.startWaveAnywhere(
                     entry.page?.shelves?.flatMap { it.items }?.filterIsInstance<YtmItem.Track>()?.firstOrNull()?.track?.videoId,
@@ -265,7 +265,7 @@ fun YtmScreen() {
 
         val page = entry.page
         when {
-            entry.error != null -> CenterMessage(entry.error) { FilledTonalButton(onClick = { vm.load() }) { Text("Повторить") } }
+            entry.error != null -> CenterMessage(entry.error) { FilledTonalButton(shape = pill(), onClick = { vm.load() }) { Text("Повторить") } }
             page == null -> CenterMessage("Загрузка каталога…", loading = true)
             else -> PageContent(entry, page, now?.mediaId, session, vm)
         }
@@ -302,34 +302,28 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(page.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (local != null) {
-                    IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "Переименовать") }
-                    IconButton(onClick = { deleting = true }) { Icon(Icons.Default.Delete, "Удалить плейлист") }
+                    IconOrTerm(Icons.Default.Edit, "ren", "Переименовать") { renaming = true }
+                    IconOrTerm(Icons.Default.Delete, "del", "Удалить плейлист") { deleting = true }
                 }
                 // Any YouTube playlist or album can be kept on the phone as it is.
                 val keepable = entry.target is BrowseTarget.Playlist || entry.target is BrowseTarget.Browse || entry.target is BrowseTarget.DataPlaylist
-                if (keepable && allTracks.isNotEmpty()) IconButton(onClick = {
+                if (keepable && allTracks.isNotEmpty()) IconOrTerm(Icons.Default.LibraryAdd, "+", "Сохранить к себе") {
                     val pl = app.playlists.create(page.title, allTracks.map { it.track }, "YouTube")
                     app.player.say("Сохранено в «Мои»: «${pl.name}», ${pl.tracks.size} треков")
-                }) { Icon(Icons.Default.LibraryAdd, "Сохранить к себе") }
+                }
                 // Everything on a playlist page, for listening without the network.
                 val downloadable = allTracks.size > 1 && entry.target !is BrowseTarget.Search &&
                     entry.target != BrowseTarget.Home && entry.target != BrowseTarget.Explore && entry.target !is BrowseTarget.Stats
-                if (downloadable) IconButton(onClick = { app.downloads.downloadAll(allTracks.map { it.track }, page.title) }) {
-                    Icon(Icons.Default.Download, "Скачать всё")
-                }
+                if (downloadable) IconOrTerm(Icons.Default.Download, "dl", "Скачать всё") { app.downloads.downloadAll(allTracks.map { it.track }, page.title) }
                 // A collection page plays as a whole, like "Играть папку".
                 if (allTracks.size > 1 && entry.target !is BrowseTarget.Search) {
-                    IconButton(onClick = { app.player.play(allTracks.shuffled().map { QueueEntry.ytm(it.track) }) }) {
-                        Icon(Icons.Default.Shuffle, "Перемешать")
-                    }
-                    IconButton(onClick = { app.player.play(allTracks.map { QueueEntry.ytm(it.track) }) }) {
-                        Icon(Icons.Default.PlayArrow, "Играть всё")
-                    }
+                    IconOrTerm(Icons.Default.Shuffle, "shf", "Перемешать") { app.player.play(allTracks.shuffled().map { QueueEntry.ytm(it.track) }) }
+                    IconOrTerm(Icons.Default.PlayArrow, ">", "Играть всё") { app.player.play(allTracks.map { QueueEntry.ytm(it.track) }) }
                 }
             }
         }
         if (entry.target == BrowseTarget.Library && session.writable) item {
-            OutlinedButton(onClick = { creating = true }, modifier = Modifier.padding(horizontal = 16.dp)) {
+            OutlinedButton(shape = pill(), onClick = { creating = true }, modifier = Modifier.padding(horizontal = 16.dp)) {
                 Icon(Icons.Default.Add, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Новый плейлист")
@@ -338,12 +332,12 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
         if (entry.target == BrowseTarget.Mine) {
             item {
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { importing = true }) {
+                    FilledTonalButton(shape = pill(), onClick = { importing = true }) {
                         Icon(Icons.Default.SwapHoriz, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Перенести музыку")
                     }
-                    OutlinedButton(onClick = { creatingLocal = true }) {
+                    OutlinedButton(shape = pill(), onClick = { creatingLocal = true }) {
                         Icon(Icons.Default.Add, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Новый")
@@ -352,8 +346,8 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
             }
             item {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.navigate(BrowseTarget.History) }) { Text("История") }
-                    OutlinedButton(onClick = { vm.navigate(BrowseTarget.Stats(0)) }) { Text("Итоги месяца") }
+                    OutlinedButton(shape = pill(), onClick = { vm.navigate(BrowseTarget.History) }) { Text("История") }
+                    OutlinedButton(shape = pill(), onClick = { vm.navigate(BrowseTarget.Stats(0)) }) { Text("Итоги месяца") }
                 }
             }
             item { ImportProgressCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
@@ -374,7 +368,8 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
         page.shelves.forEachIndexed { shelfIndex, shelf ->
             val collections = shelf.items.count { it is YtmItem.Collection } > shelf.items.size / 2
             item(key = "h$shelfIndex") {
-                Text(shelf.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                if (Term.on) TermHeading(shelf.title, Modifier.padding(start = 8.dp, end = 8.dp, top = 14.dp, bottom = 4.dp))
+                else Text(shelf.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp))
             }
             if ((collections || shelf.cards) && entry.target != BrowseTarget.Library && entry.target != BrowseTarget.Mine) {

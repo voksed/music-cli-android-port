@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 
 @Composable
-fun Artwork(url: Any?, size: Dp, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(8.dp)) {
+fun Artwork(url: Any?, size: Dp, modifier: Modifier = Modifier, shape: Shape = rounded(8.dp)) {
     val placeholder = @Composable {
         Box(Modifier.fillMaxSize().background(SurfaceHigh), contentAlignment = Alignment.Center) {
             Icon(Icons.Default.MusicNote, null, tint = Muted, modifier = Modifier.size(size / 2.5f))
@@ -72,6 +72,24 @@ fun TrackRow(
     extra: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    if (Term.on) {
+        // A line of text, like a list in the terminal player.
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick)
+                .background(if (active) Accent.copy(alpha = 0.12f) else Color.Transparent)
+                .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (active) "> " else "  ", color = Accent, fontWeight = FontWeight.Bold)
+            Column(Modifier.weight(1f)) {
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (active) Accent else OnBackground)
+                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (trailing != null) Text(" $trailing", color = Muted, style = MaterialTheme.typography.labelSmall)
+            extra?.invoke()
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick)
             .background(if (active) Accent.copy(alpha = 0.08f) else Color.Transparent)
@@ -102,12 +120,12 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
         onValueChange = onChange,
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         placeholder = { Text(placeholder, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(Icons.Default.Search, null, tint = Muted) },
+        leadingIcon = { if (Term.on) Text(">", color = Accent, fontWeight = FontWeight.Bold) else Icon(Icons.Default.Search, null, tint = Muted) },
         trailingIcon = {
             if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Default.Clear, "Очистить", tint = Muted) }
         },
         singleLine = true,
-        shape = RoundedCornerShape(24.dp),
+        shape = rounded(24.dp),
         keyboardOptions = KeyboardOptions(imeAction = if (onSubmit != null) ImeAction.Search else ImeAction.Done),
         keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke(); keyboard?.hide() }, onDone = { keyboard?.hide() }),
         colors = OutlinedTextFieldDefaults.colors(
