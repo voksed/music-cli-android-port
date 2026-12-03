@@ -45,6 +45,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import dev.musiccli.App
 
 class MainActivity : ComponentActivity() {
@@ -84,18 +87,14 @@ private fun Root() {
     }
 
     val snackbar = remember { SnackbarHostState() }
-    val status by app.player.status.collectAsState()
-    LaunchedEffect(status) {
-        status?.let {
-            app.player.clearStatus()
-            snackbar.showSnackbar(it)
-        }
-    }
-    val download by app.downloads.messages.collectAsState()
-    LaunchedEffect(download) {
-        download?.let {
-            app.downloads.consumeMessage()
-            snackbar.showSnackbar(it)
+    // One collector for every message; clearing the source must not cancel what is on screen.
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.flow.merge(
+            app.player.status.filterNotNull().onEach { app.player.clearStatus() },
+            app.downloads.messages.filterNotNull().onEach { app.downloads.consumeMessage() },
+        ).collect { message ->
+            snackbar.currentSnackbarData?.dismiss()
+            launch { snackbar.showSnackbar(message) }
         }
     }
 

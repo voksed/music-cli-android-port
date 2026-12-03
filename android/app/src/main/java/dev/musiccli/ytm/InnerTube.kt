@@ -43,6 +43,26 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
             return YtmPage(shelves = mutableListOf(youtubeSearch(null, continuation.removePrefix(YT_TOKEN))))
         }
         if (target is BrowseTarget.Search && continuation == null) return search(target.query)
+        // Where YouTube Music is not offered its home is empty; youtube.com's YouTube Music
+        // channel has the same kind of shelves (hits, new releases, charts, moods).
+        if ((target == BrowseTarget.Home || target == BrowseTarget.Explore) && continuation == null) {
+            return try {
+                pageInner(target, null)
+            } catch (e: YtmException) {
+                if (e.message != YtmException.region().message) throw e
+                youtubeMusicChannel()
+            }
+        }
+        // YouTube Music "stations" (RDCLAK…) and some playlists only open on youtube.com there.
+        if (target is BrowseTarget.Playlist && continuation == null) {
+            val music = runCatching { pageInner(target, null) }
+            music.getOrNull()?.takeIf { p -> p.shelves.any { s -> s.items.any { it is YtmItem.Track } } }?.let { return it }
+            return runCatching { youtubePlaylist(target.id) }.getOrElse { music.getOrThrow() }
+        }
+        return pageInner(target, continuation)
+    }
+
+    private fun pageInner(target: BrowseTarget, continuation: String?): YtmPage {
         val (endpoint, payload) = when (target) {
             BrowseTarget.Home -> "browse" to JSONObject().put("browseId", "FEmusic_home")
             BrowseTarget.Explore -> "browse" to JSONObject().put("browseId", "FEmusic_explore")
@@ -130,6 +150,103 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
         if (videos == null || videos.items.isEmpty()) return page ?: throw music.exceptionOrNull()!!
         return (page ?: YtmPage(title = "Результаты поиска")).apply { shelves.add(0, videos) }
     }
+
+    /** youtube.com/@YouTubeMusic: shelves of playlists, stations and videos. */
+    private fun youtubeMusicChannel(): YtmPage {
+        val root = youtube("browse", JSONObject().put("browseId", "UC-9-kyTW8ZkZNDHQJ6FgpwQ"))
+        val page = YtmPage(title = "YouTube Music")
+        fun scan(node: Any?) {
+            when (node) {
+                is JSONArray -> for (i in 0 until node.length()) scan(node.opt(i))
+                is JSONObject -> {
+                    node.optJSONObject("richShelfRenderer")?.let { shelf ->
+                        val items = lockups(shelf.opt("contents"))
+                        val title = YtmParser.text(shelf.opt("title")) ?: "Подборка"
+                        if (items.isNotEmpty()) page.shelves += YtmShelf(title, items, null)
+                        return
+                    }
+                    for (key in node.keys()) scan(node.opt(key))
+                }
+            }
+        }
+        scan(root.opt("contents"))
+        if (page.shelves.isEmpty()) throw YtmException.region()
+        return page
+    }
+
+    /** A playlist as youtube.com shows it. */
+    private fun youtubePlaylist(id: String): YtmPage {
+        val root = youtube("browse", JSONObject().put("browseId", "VL$id"))
+        val title = YtmParser.text(root.ptr("/header/playlistHeaderRenderer/title"))
+            ?: (root.ptr("/header/pageHeaderRenderer/pageTitle") as? String) ?: "Плейлист"
+        val items = lockups(root.opt("contents")).filterIsInstance<YtmItem.Track>()
+        if (items.isEmpty()) throw YtmException.empty()
+        return YtmPage(title = title, shelves = mutableListOf(YtmShelf("Треки", items, null)))
+    }
+
+    /** youtube.com's `lockupViewModel` cards: videos become tracks, playlists and stations collections. */
+    private fun lockups(node: Any?): List<YtmItem> {
+        val out = mutableListOf<YtmItem>()
+        fun scan(n: Any?) {
+            when (n) {
+                is JSONArray -> for (i in 0 until n.length()) scan(n.opt(i))
+                is JSONObject -> {
+                    n.optJSONObject("lockupViewModel")?.let { lockup(it)?.let(out::add); return }
+                    for (key in n.keys()) scan(n.opt(key))
+                }
+            }
+        }
+        scan(node)
+        return out.distinctBy { (it as? YtmItem.Track)?.track?.videoId ?: (it as YtmItem.Collection).target.toString() }
+    }
+
+    private fun lockup(l: JSONObject): YtmItem? {
+        val id = l.optString("contentId").takeIf { it.isNotEmpty() } ?: return null
+        val meta = l.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel") ?: return null
+        val title = meta.ptr("/title/content") as? String ?: return null
+        val rows = meta.ptr("/metadata/contentMetadataViewModel/metadataRows") as? JSONArray
+        val subtitle = rows?.let { r ->
+            (0 until r.length()).flatMap { i ->
+                val parts = r.optJSONObject(i)?.optJSONArray("metadataParts") ?: return@flatMap emptyList<String>()
+                (0 until parts.length()).mapNotNull { parts.optJSONObject(it)?.ptr("/text/content") as? String }
+            }.firstOrNull()
+        } ?: ""
+        val json = l.toString()
+        return when (l.optString("contentType")) {
+            "LOCKUP_CONTENT_TYPE_VIDEO" -> {
+                if (!validVideoId(id)) return null
+                val duration = Regex("\"text\":\"(\\d{1,2}(?::\\d{2}){1,2})\"").find(json)?.groupValues?.get(1)?.let(YtmParser::durationMs)
+                track(id, title, subtitle.removeSuffix(" - Topic"), duration, "https://i.ytimg.com/vi/$id/hqdefault.jpg", null)
+            }
+            "LOCKUP_CONTENT_TYPE_PLAYLIST", "LOCKUP_CONTENT_TYPE_STATION", "LOCKUP_CONTENT_TYPE_ALBUM" -> {
+                if (!validId(id)) return null
+                val thumb = imageUrls(l.opt("contentImage")).lastOrNull()
+                YtmItem.Collection(title, subtitle, thumb, BrowseTarget.Playlist(id))
+            }
+            else -> null
+        }
+    }
+
+    /** Every image URL under [node] (thumbnail `sources`), largest last as YouTube orders them. */
+    private fun imageUrls(node: Any?): List<String> {
+        val out = mutableListOf<String>()
+        fun scan(n: Any?) {
+            when (n) {
+                is JSONArray -> for (i in 0 until n.length()) scan(n.opt(i))
+                is JSONObject -> for (key in n.keys()) {
+                    val v = n.opt(key)
+                    if (key == "url" && v is String && v.startsWith("https://") && "ytimg" in v) out += v else scan(v)
+                }
+            }
+        }
+        scan(node)
+        return out
+    }
+
+    /** A track to start "Моя волна" from when nothing else is at hand: today's first hit. */
+    fun anyHitVideoId(): String? = runCatching {
+        youtubeMusicChannel().shelves.flatMap { it.items }.filterIsInstance<YtmItem.Track>().firstOrNull()?.track?.videoId
+    }.getOrNull()
 
     /** Videos from www.youtube.com search; the shelf's continuation is marked to come back here. */
     private fun youtubeSearch(query: String?, token: String?): YtmShelf {

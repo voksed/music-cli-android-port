@@ -186,6 +186,7 @@ class PlayerHub(private val app: App) {
                 _lyrics.value = withContext(Dispatchers.IO) { app.lyrics.load(req) }
             }
         }
+        if (now.isYtm) seedPrefs.edit().putString("last", now.mediaId.removePrefix("ytm:")).apply()
         maybeContinueWave(p)
     }
 
@@ -244,7 +245,8 @@ class PlayerHub(private val app: App) {
                 }
                 waveTokens.clear()
                 wave = source
-                _status.value = null
+                val next = tracks.getOrNull(1)?.mediaMetadata?.title
+                _status.value = "«Моя волна»: ${tracks.size} треков" + (next?.let { " · дальше «$it»" } ?: "")
                 withController { c ->
                     val current = c.currentMediaItem
                     if (current != null && current.mediaId == tracks.first().mediaId) {
@@ -298,6 +300,25 @@ class PlayerHub(private val app: App) {
                 wave = if (fresh.isEmpty() && next is WaveSource.Mix) null else next
                 if (fresh.isEmpty() && wave == null) _status.value = "Новых треков в продолжении «Моей волны» нет"
             }.onFailure { _status.value = "Продолжение «Моей волны» недоступно" }
+        }
+    }
+
+    /** The last YouTube track played, kept across launches as a seed for "Моя волна". */
+    private val seedPrefs = app.getSharedPreferences("wave", android.content.Context.MODE_PRIVATE)
+
+    /**
+     * "Моя волна" from whatever there is: the playing YouTube track, else [fallbackSeed]
+     * (e.g. the first track on screen), else the last one played, else today's first hit.
+     */
+    fun startWaveAnywhere(fallbackSeed: String?) {
+        val playing = _now.value?.takeIf { it.isYtm }?.mediaId?.removePrefix("ytm:")
+        val seed = playing ?: fallbackSeed ?: seedPrefs.getString("last", null)
+        if (seed != null) { startWave(dev.musiccli.ytm.waveTarget(seed, null)); return }
+        _status.value = "Загружаю «Мою волну»…"
+        scope.launch {
+            val hit = withContext(Dispatchers.IO) { app.innerTube.anyHitVideoId() }
+            if (hit != null) startWave(dev.musiccli.ytm.waveTarget(hit, null))
+            else _status.value = "Найди и включи трек: «Моя волна» продолжит его похожими"
         }
     }
 

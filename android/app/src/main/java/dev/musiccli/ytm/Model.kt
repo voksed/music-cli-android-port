@@ -134,7 +134,7 @@ class YtmException(message: String) : Exception(message) {
         fun empty() = YtmException("В этом разделе пока ничего нет")
         fun denied() = YtmException("Раздел недоступен в гостевом режиме или в твоём регионе")
         fun schema() = YtmException("YouTube Music изменил структуру ответа")
-        fun region() = YtmException("Главная и Навигатор YouTube Music недоступны в твоём регионе. Поиск, ссылки и «Моя волна» работают")
+        fun region() = YtmException("YouTube Music недоступен в твоём регионе")
     }
 }
 

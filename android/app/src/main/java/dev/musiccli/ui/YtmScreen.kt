@@ -185,12 +185,9 @@ fun YtmScreen() {
             }
             FilledTonalButton(onClick = {
                 if (session is Session.Cookies) app.player.startWave(BrowseTarget.Wave)
-                else {
-                    val seed = now?.takeIf { it.isYtm }?.mediaId?.removePrefix("ytm:")
-                        ?: entry.page?.shelves?.flatMap { it.items }?.filterIsInstance<YtmItem.Track>()?.firstOrNull()?.track?.videoId
-                    if (seed != null) app.player.startWave(waveTarget(seed, null))
-                    else app.player.say("Найди и включи трек: «Моя волна» продолжит его похожими")
-                }
+                else app.player.startWaveAnywhere(
+                    entry.page?.shelves?.flatMap { it.items }?.filterIsInstance<YtmItem.Track>()?.firstOrNull()?.track?.videoId,
+                )
             }, contentPadding = PaddingValues(horizontal = 12.dp)) {
                 Icon(Icons.Default.Waves, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
