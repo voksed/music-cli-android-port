@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **Android-версия переехала и теперь называется Prime CD:** https://github.com/voksed/prime-cd-music-player
+>
+> Этот репозиторий больше не обновляется. Установленное приложение обновится до Prime CD само, с сохранением плейлистов, истории и настроек.
+
 # music-cli + Android
 
 Неофициальный порт [music-cli](https://github.com/noobsera13-hash/music-cli) (автор — noobsera13-hash и контрибьюторы) на Android, вместе с самим терминальным плеером.
