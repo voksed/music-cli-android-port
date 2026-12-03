@@ -68,6 +68,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -294,40 +295,48 @@ private fun CoverWithVisualizer(n: NowPlaying, playing: Boolean) {
         val side = min(maxWidth.value, maxHeight.value).dp
         val ring = vis == VisualizerMode.RING
         val coverSide = if (ring) side * 0.68f else side * 0.88f
-        if (vis == VisualizerMode.RING) {
-            Canvas(Modifier.fillMaxSize()) {
-                val c = center
-                val r0 = coverSide.toPx() / 2 + 6.dp.toPx()
-                val maxLen = size.minDimension / 2 - r0
-                val count = Spectrum.BANDS * 2
-                val stroke = (2 * PI * r0 / count * 0.55).toFloat()
-                for (i in 0 until count) {
-                    // Mirror the bands so lows meet at the top and highs at the bottom.
-                    val band = if (i < Spectrum.BANDS) i else count - 1 - i
-                    val level = levels[band]
-                    val a = -PI / 2 + 2 * PI * i / count
-                    val len = 3.dp.toPx() + level * maxLen
-                    val start = Offset(c.x + (r0 * cos(a)).toFloat(), c.y + (r0 * sin(a)).toFloat())
-                    val end = Offset(c.x + ((r0 + len) * cos(a)).toFloat(), c.y + ((r0 + len) * sin(a)).toFloat())
-                    drawLine(lerp(Accent, Accent2, band.toFloat() / Spectrum.BANDS).copy(alpha = 0.35f + 0.65f * level),
-                        start, end, strokeWidth = stroke, cap = StrokeCap.Round)
-                }
-            }
-        }
+        if (vis == VisualizerMode.RING) RingSpectrum(Modifier.fillMaxSize(), coverSide, levels)
         CoverArt(n.artwork, style, coverMode, angle, coverSide)
-        if (vis == VisualizerMode.BARS) {
-            Canvas(Modifier.fillMaxWidth().fillMaxHeight(0.22f).align(Alignment.BottomCenter)) {
-                val w = size.width / Spectrum.BANDS
-                for (i in 0 until Spectrum.BANDS) {
-                    val h = (0.04f + levels[i] * 0.96f) * size.height
-                    drawRect(
-                        Brush.verticalGradient(listOf(Accent2, Accent), startY = size.height - h, endY = size.height),
-                        topLeft = Offset(i * w + w * 0.15f, size.height - h),
-                        size = androidx.compose.ui.geometry.Size(w * 0.7f, h),
-                        alpha = 0.85f,
-                    )
-                }
-            }
+        if (vis == VisualizerMode.BARS) BarsSpectrum(Modifier.fillMaxWidth().fillMaxHeight(0.22f).align(Alignment.BottomCenter), levels)
+    }
+}
+
+/** Spectrum rays around a cover of [coverSide], filling [modifier]'s square. */
+@Composable
+private fun RingSpectrum(modifier: Modifier, coverSide: androidx.compose.ui.unit.Dp, levels: FloatArray) {
+    Canvas(modifier) {
+        val c = center
+        val r0 = coverSide.toPx() / 2 + 6.dp.toPx()
+        val maxLen = (size.minDimension / 2 - r0).coerceAtLeast(4.dp.toPx())
+        val count = Spectrum.BANDS * 2
+        val stroke = (2 * PI * r0 / count * 0.55).toFloat()
+        for (i in 0 until count) {
+            // Mirror the bands so lows meet at the top and highs at the bottom.
+            val band = if (i < Spectrum.BANDS) i else count - 1 - i
+            val level = levels[band]
+            val a = -PI / 2 + 2 * PI * i / count
+            val len = 3.dp.toPx() + level * maxLen
+            val start = Offset(c.x + (r0 * cos(a)).toFloat(), c.y + (r0 * sin(a)).toFloat())
+            val end = Offset(c.x + ((r0 + len) * cos(a)).toFloat(), c.y + ((r0 + len) * sin(a)).toFloat())
+            drawLine(lerp(Accent, Accent2, band.toFloat() / Spectrum.BANDS).copy(alpha = 0.35f + 0.65f * level),
+                start, end, strokeWidth = stroke, cap = StrokeCap.Round)
+        }
+    }
+}
+
+/** Spectrum as bars rising from the bottom of [modifier]. */
+@Composable
+private fun BarsSpectrum(modifier: Modifier, levels: FloatArray) {
+    Canvas(modifier) {
+        val w = size.width / Spectrum.BANDS
+        for (i in 0 until Spectrum.BANDS) {
+            val h = (0.04f + levels[i] * 0.96f) * size.height
+            drawRect(
+                Brush.verticalGradient(listOf(Accent2, Accent), startY = size.height - h, endY = size.height),
+                topLeft = Offset(i * w + w * 0.15f, size.height - h),
+                size = androidx.compose.ui.geometry.Size(w * 0.7f, h),
+                alpha = 0.85f,
+            )
         }
     }
 }
@@ -336,7 +345,8 @@ private fun CoverWithVisualizer(n: NowPlaying, playing: Boolean) {
 private fun LyricsView() {
     val hub = App.instance.player
     val state by hub.lyrics.collectAsState()
-    val progress by hub.progress.collectAsState()
+    val position = rememberLyricsPosition()
+    val offset by hub.lyricsOffset.collectAsState()
     when (val s = state) {
         LyricsState.Loading -> CenterMessage("Ищу текст…", loading = true)
         LyricsState.Instrumental -> CenterMessage("♪ Инструментал ♪")
@@ -345,29 +355,85 @@ private fun LyricsView() {
             items(s.lines.size) { i -> Text(s.lines[i], fontSize = 18.sp, modifier = Modifier.padding(vertical = 4.dp)) }
             item { Text("Источник: ${s.source}", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 16.dp)) }
         }
-        is LyricsState.Synced -> {
-            val active = activeIndex(s.lines, progress.positionMs)
+        is LyricsState.Synced -> Column(Modifier.fillMaxSize()) {
+            val active = activeIndex(s.lines, position.longValue)
             val list = rememberLazyListState()
-            LaunchedEffect(active) { active?.let { list.animateScrollToItem((it - 2).coerceAtLeast(0)) } }
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 24.dp)) {
-                items(s.lines.size) { i ->
-                    val line = s.lines[i]
-                    val isActive = i == active
-                    val color by animateColorAsState(
-                        when { isActive -> Accent; active != null && i < active -> Muted; else -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f) },
-                        label = "lyric",
-                    )
-                    Text(
-                        line.text.ifBlank { "♪" },
-                        color = color,
-                        fontSize = if (isActive) 24.sp else 19.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.fillMaxWidth().clickable { hub.seekTo(line.timeMs) }.padding(vertical = 6.dp),
-                    )
+            // Keep the sung line a third of the way down, scrolling smoothly to it.
+            LaunchedEffect(active) {
+                val i = active ?: return@LaunchedEffect
+                val viewport = list.layoutInfo.viewportSize.height
+                list.animateScrollToItem(i, scrollOffset = -viewport / 3)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 120.dp)) {
+                    items(s.lines.size) { i ->
+                        val line = s.lines[i]
+                        val isActive = i == active
+                        val color by animateColorAsState(
+                            when { isActive -> Accent; active != null && i < active -> Muted; else -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f) },
+                            animationSpec = androidx.compose.animation.core.tween(120),
+                            label = "lyric",
+                        )
+                        // Grow the sung line by scaling, not by font size, so nothing reflows.
+                        val scale by androidx.compose.animation.core.animateFloatAsState(
+                            if (isActive) 1.18f else 1f, androidx.compose.animation.core.tween(160), label = "scale",
+                        )
+                        Text(
+                            line.text.ifBlank { "♪" },
+                            color = color,
+                            fontSize = 20.sp,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable { hub.seekTo((line.timeMs - offset).coerceAtLeast(0)) }
+                                .padding(vertical = 7.dp)
+                                .graphicsLayer {
+                                    scaleX = scale; scaleY = scale
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                },
+                        )
+                    }
                 }
             }
+            LyricsOffsetBar(offset) { hub.shiftLyrics(it) }
         }
     }
+}
+
+/** Small control to move synced lyrics earlier or later in half-second steps. */
+@Composable
+private fun LyricsOffsetBar(offset: Long, shift: (Long) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.TextButton(onClick = { shift(-500) }) { Text("−0,5 с") }
+        Text(
+            if (offset == 0L) "текст по времени" else "сдвиг " + (if (offset > 0) "+" else "−") + "%.1f с".format(kotlin.math.abs(offset) / 1000.0),
+            color = Muted, fontSize = 13.sp,
+            modifier = Modifier.clickable { shift(-offset) }.padding(horizontal = 8.dp),
+        )
+        androidx.compose.material3.TextButton(onClick = { shift(500) }) { Text("+0,5 с") }
+    }
+}
+
+/** How far ahead the highlight runs, to land with the voice rather than after it. */
+private const val LYRICS_LEAD_MS = 150L
+
+/**
+ * Playback position for lyrics, advanced on every frame from the last reported position
+ * (reports come every 100 ms), plus the user's shift and a small lead.
+ */
+@Composable
+private fun rememberLyricsPosition(): androidx.compose.runtime.MutableLongState {
+    val hub = App.instance.player
+    val progress by hub.progress.collectAsState()
+    val playing by hub.playing.collectAsState()
+    val offset by hub.lyricsOffset.collectAsState()
+    val position = remember { androidx.compose.runtime.mutableLongStateOf(progress.positionMs) }
+    LaunchedEffect(progress.positionMs, playing, offset) {
+        val base = progress.positionMs + offset + LYRICS_LEAD_MS
+        val start = System.nanoTime()
+        position.longValue = base
+        if (playing) while (true) withFrameNanos { position.longValue = base + (it - start).coerceAtLeast(0) / 1_000_000 }
+    }
+    return position
 }
 
 @Composable
@@ -396,28 +462,39 @@ private fun ZenView(n: NowPlaying, playing: Boolean) {
     val coverMode by app.settings.cover.collectAsState()
     val style by app.settings.style.collectAsState()
     val lyrics by app.player.lyrics.collectAsState()
-    val progress by app.player.progress.collectAsState()
+    val lyricsPosition = rememberLyricsPosition()
+    val vis by app.settings.visualizer.collectAsState()
+    val levels by Spectrum.levels.collectAsState()
     val angle = spinAngle(n.mediaId, playing, coverMode)
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val full = maxWidth
-            val coverSide = if (hands) full * 0.5f else full * 0.8f
+            // The slot between the hands; with the ring the cover shrinks to leave room for the rays.
+            val slot = if (hands) full * 0.5f else full * 0.8f
+            val coverSide = if (vis == VisualizerMode.RING) slot * 0.74f else slot
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (hands) androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(dev.musiccli.R.drawable.hand_left), null,
-                    Modifier.width((full - coverSide) / 2).aspectRatio(390f / 183f),
+                    Modifier.width((full - slot) / 2).aspectRatio(390f / 183f),
                 )
-                CoverArt(n.artwork, style, coverMode, angle, coverSide)
+                Box(Modifier.size(slot), contentAlignment = Alignment.Center) {
+                    if (vis == VisualizerMode.RING) RingSpectrum(Modifier.fillMaxSize(), coverSide, levels)
+                    CoverArt(n.artwork, style, coverMode, angle, coverSide)
+                }
                 if (hands) androidx.compose.foundation.Image(
                     androidx.compose.ui.res.painterResource(dev.musiccli.R.drawable.hand_right), null,
-                    Modifier.width((full - coverSide) / 2).aspectRatio(420f / 183f),
+                    Modifier.width((full - slot) / 2).aspectRatio(420f / 183f),
                 )
             }
         }
-        Spacer(Modifier.height(24.dp))
+        if (vis == VisualizerMode.BARS) {
+            Spacer(Modifier.height(16.dp))
+            BarsSpectrum(Modifier.fillMaxWidth().height(72.dp), levels)
+        }
+        Spacer(Modifier.height(20.dp))
         val s = lyrics
         if (s is LyricsState.Synced) {
-            val i = activeIndex(s.lines, progress.positionMs)
+            val i = activeIndex(s.lines, lyricsPosition.longValue)
             Text(i?.let { s.lines[it].text.ifBlank { "♪" } } ?: "♪", color = Accent, fontSize = 22.sp, fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center, maxLines = 2)
             Text(s.lines.getOrNull((i ?: -1) + 1)?.text ?: "", color = Muted, fontSize = 17.sp, textAlign = TextAlign.Center, maxLines = 1)

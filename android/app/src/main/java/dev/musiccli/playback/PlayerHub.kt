@@ -74,6 +74,12 @@ class PlayerHub(private val app: App) {
     val index: StateFlow<Int> = _index
     private val _lyrics = MutableStateFlow<LyricsState>(LyricsState.Unavailable)
     val lyrics: StateFlow<LyricsState> = _lyrics
+    /** Per-track shift of synced lyrics, for versions whose timing differs (a video intro). */
+    private val _lyricsOffset = MutableStateFlow(0L)
+    val lyricsOffset: StateFlow<Long> = _lyricsOffset
+
+    fun shiftLyrics(deltaMs: Long) { _lyricsOffset.value = (_lyricsOffset.value + deltaMs).coerceIn(-30_000, 30_000) }
+
     private val _status = MutableStateFlow<String?>(null)
     val status: StateFlow<String?> = _status
 
@@ -158,6 +164,7 @@ class PlayerHub(private val app: App) {
     private fun onTrackChanged(p: Player) {
         val now = _now.value ?: return
         lyricsJob?.cancel()
+        _lyricsOffset.value = 0
         if (now.isRadio) {
             _lyrics.value = LyricsState.Unavailable
         } else {
