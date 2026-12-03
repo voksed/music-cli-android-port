@@ -105,6 +105,13 @@ class PlayerHub(private val app: App) {
         }
         // Playback errors also go to the snackbar: the player's own line is cleared on the next track.
         scope.launch { PlaybackEvents.error.collect { message -> if (message != null) _status.value = message } }
+        // The home-screen widget follows the player.
+        scope.launch {
+            kotlinx.coroutines.flow.combine(now, playing) { n, p -> n to p }.collect { (n, p) ->
+                runCatching { dev.musiccli.ui.NowWidget.update(app, n, p) }
+            }
+        }
+        app.lastFm.follow(scope, now, playing) { n -> if (n.isYtm) cleanVideoTitle(n.title, n.artist) else n.title to n.artist }
     }
 
     fun connect() {

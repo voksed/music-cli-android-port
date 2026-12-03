@@ -43,6 +43,7 @@ class App : Application() {
     val sabrCache by lazy { dev.musiccli.playback.SabrCache(java.io.File(cacheDir, "sabr"), sabr) }
     val covers by lazy { CoverStore(this) }
     val downloads by lazy { Downloader(this, http, innerTube, sabr) }
+    val lastFm by lazy { dev.musiccli.library.LastFm(http, getSharedPreferences("lastfm", MODE_PRIVATE), java.io.File(filesDir, "lastfm-queue.json")) }
     val updater by lazy { dev.musiccli.update.Updater(this, http, getSharedPreferences("update", MODE_PRIVATE)) }
 
     override fun onCreate() {

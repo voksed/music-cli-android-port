@@ -178,6 +178,12 @@ fun SettingsScreen() {
         }
         updateStatusText(updateState)?.let { Text(it, color = Muted, fontSize = 13.sp) }
 
+        Section("Last.fm")
+        LastFmSettings()
+
+        Section("Резервная копия")
+        BackupSettings()
+
         Section("Хранилище")
         OutlinedButton(shape = pill(), onClick = {
             File(context.cacheDir, "lyrics").deleteRecursively()

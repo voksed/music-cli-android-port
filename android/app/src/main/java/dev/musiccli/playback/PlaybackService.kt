@@ -25,7 +25,8 @@ import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.musiccli.App
@@ -51,8 +52,9 @@ object PlaybackEvents {
 }
 
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
+    private var library: AutoLibrary? = null
     private var retriedMediaId: String? = null
     /** Tracks whose SABR stream failed: they play from a direct URL instead. */
     private val sabrFailed = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -102,16 +104,10 @@ class PlaybackService : MediaSessionService() {
 
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, player)
+        // Android Auto and other media browsers see the library through the same session.
+        val callback = AutoLibrary(app).also { library = it }
+        session = MediaLibrarySession.Builder(this, player, callback)
             .setSessionActivity(open)
-            .setCallback(object : MediaSession.Callback {
-                override fun onAddMediaItems(
-                    mediaSession: MediaSession,
-                    controller: MediaSession.ControllerInfo,
-                    mediaItems: MutableList<MediaItem>,
-                ): ListenableFuture<MutableList<MediaItem>> =
-                    Futures.immediateFuture(mediaItems.map(QueueEntry::withPlayableUri).toMutableList())
-            })
             .build()
     }
 
@@ -192,7 +188,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session?.player
@@ -202,6 +198,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         scope.cancel()
         Sound.release()
+        library?.release()
         session?.run {
             player.release()
             release()
