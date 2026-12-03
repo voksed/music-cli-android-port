@@ -83,7 +83,8 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
                 .put("playlistId", "RDTMAK5uy_kset8DisdE7LSD4TNjEVvrKRTmG7a56sY")
                 .put("isAudioOnly", true).put("enablePersistentPlaylistPanel", true)
                 .put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
-            is BrowseTarget.DataPlaylist, BrowseTarget.Mine, is BrowseTarget.LocalList -> throw YtmException.denied()
+            is BrowseTarget.DataPlaylist, BrowseTarget.Mine, is BrowseTarget.LocalList,
+            BrowseTarget.History, is BrowseTarget.Stats -> throw YtmException.denied()
             is BrowseTarget.Video -> error("handled above")
         }
         if (target.needsAccount && cookies() == null) throw YtmException.denied()
@@ -241,6 +242,19 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
         }
         scan(node)
         return out
+    }
+
+    /** What YouTube suggests while [query] is being typed. */
+    fun suggestions(query: String): List<String> {
+        val url = Uri.parse("https://suggestqueries.google.com/complete/search").buildUpon()
+            .appendQueryParameter("client", "firefox").appendQueryParameter("ds", "yt")
+            .appendQueryParameter("hl", "ru").appendQueryParameter("q", query).build().toString()
+        return runCatching {
+            client.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()).execute().use { r ->
+                val arr = JSONArray(r.body?.string().orEmpty()).optJSONArray(1) ?: return emptyList()
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.take(8)
+            }
+        }.getOrDefault(emptyList())
     }
 
     /** Tracks a search finds, YouTube Music first, then plain YouTube. */

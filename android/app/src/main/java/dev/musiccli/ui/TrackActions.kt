@@ -10,7 +10,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
@@ -70,6 +73,7 @@ fun TrackMenu(
     val app = App.instance
     val session by app.accounts.session.collectAsState()
     val downloads by app.downloads.active.collectAsState()
+    val saved by app.downloads.saved.collectAsState()
     var open by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     Box {
@@ -81,11 +85,36 @@ fun TrackMenu(
                 onClick = { open = false; app.player.startWave(waveTarget(track.videoId, radio)) },
             )
             val progress = downloads[track.videoId]
+            val done = track.videoId in saved
             DropdownMenuItem(
-                text = { Text(if (progress != null) "Скачивается… ${(progress * 100).toInt()}%" else "Скачать") },
-                leadingIcon = { Icon(Icons.Default.Download, null) },
-                enabled = progress == null,
+                text = { Text(when {
+                    progress != null -> "Скачивается… ${(progress * 100).toInt()}%"
+                    done -> "Скачано · играет без сети"
+                    else -> "Скачать"
+                }) },
+                leadingIcon = { Icon(if (done) Icons.Default.DownloadDone else Icons.Default.Download, null) },
+                enabled = progress == null && !done,
                 onClick = { open = false; app.downloads.download(track) },
+            )
+            DropdownMenuItem(
+                text = { Text("Не рекомендовать трек") },
+                leadingIcon = { Icon(Icons.Default.ThumbDown, null) },
+                onClick = {
+                    open = false
+                    app.dislikes.track(track.videoId)
+                    if (app.player.now.value?.mediaId == "ytm:${track.videoId}") app.player.next()
+                    app.player.say("«${track.title}» больше не попадёт в рекомендации и «Мою волну»")
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Не рекомендовать «${track.artist}»") },
+                leadingIcon = { Icon(Icons.Default.Block, null) },
+                onClick = {
+                    open = false
+                    app.dislikes.artist(track.artist)
+                    if (app.player.now.value?.mediaId == "ytm:${track.videoId}") app.player.next()
+                    app.player.say("${track.artist} больше не попадёт в рекомендации и «Мою волну»")
+                },
             )
             if (session.writable) {
                 DropdownMenuItem(

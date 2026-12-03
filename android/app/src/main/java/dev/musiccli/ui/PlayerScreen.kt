@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
@@ -136,10 +137,17 @@ fun PlayerScreen(onClose: () -> Unit) {
         return
     }
 
+    // Drawn above the screens: no tap may reach the search field underneath (it popped the
+    // keyboard up over the player), and a field focused before opening lets go of it.
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { focus.clearFocus(force = true); keyboard?.hide() }
     // Drawn above the Scaffold, so it sets its own content colour for text and icons.
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     Column(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF13201C), Background, Background)))
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .background(Brush.verticalGradient(listOf(Color(0xFF13201C), Background, Background)))
             .statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -184,6 +192,7 @@ fun PlayerScreen(onClose: () -> Unit) {
                 view = if (view == PlayerView.ZEN) PlayerView.COVER else PlayerView.ZEN
             }
             CoverButton(n)
+            SleepButton()
             if (n.isYtm) {
                 val id = n.mediaId.removePrefix("ytm:")
                 TrackMenu(dev.musiccli.ytm.YtTrack(id, n.title, n.artist, n.durationMs.takeIf { it > 0 }, n.artwork))

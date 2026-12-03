@@ -16,6 +16,8 @@ class Catalog(
     private val store: AccountStore,
     private val playlists: PlaylistStore,
     private val recommender: Recommender,
+    private val history: dev.musiccli.library.History,
+    private val playLog: dev.musiccli.library.PlayLog,
 ) {
 
     val session get() = store.session.value
@@ -24,6 +26,8 @@ class Catalog(
         when (target) {
             BrowseTarget.Mine -> return minePage()
             is BrowseTarget.LocalList -> return localPage(target.id)
+            BrowseTarget.History -> return historyPage()
+            is BrowseTarget.Stats -> return statsPage(target.monthsAgo)
             BrowseTarget.Home -> if (continuation == null) return homePage()
             else -> {}
         }
@@ -50,6 +54,61 @@ class Catalog(
                 pl.tracks.firstOrNull()?.thumbnail, BrowseTarget.LocalList(pl.id), editable = true)
         }
         return YtmPage(title = "Мои плейлисты", shelves = if (items.isEmpty()) mutableListOf() else mutableListOf(YtmShelf("На телефоне", items, null)))
+    }
+
+    private fun historyPage(): YtmPage {
+        val entries = history.entries.value
+        if (entries.isEmpty()) throw YtmException("История пуста: включи что-нибудь с YouTube")
+        val now = System.currentTimeMillis()
+        val groups = entries.groupBy { e ->
+            val days = (dev.musiccli.library.PlayLog.dayStart(now) - dev.musiccli.library.PlayLog.dayStart(e.lastPlayed)) / 86_400_000L
+            when {
+                days <= 0L -> "Сегодня"
+                days == 1L -> "Вчера"
+                days < 7L -> "На этой неделе"
+                days < 31L -> "В этом месяце"
+                else -> "Раньше"
+            }
+        }
+        return YtmPage(title = "История", shelves = groups.map { (title, list) ->
+            YtmShelf(title, list.map { YtmItem.Track(it.track, null, note = if (it.plays > 1) "×${it.plays}" else null) }, null)
+        }.toMutableList())
+    }
+
+    private fun statsPage(monthsAgo: Int): YtmPage = statsOf(monthsAgo).apply {
+        moods += MoodChip("← Прошлый месяц", BrowseTarget.Stats(monthsAgo + 1))
+        if (monthsAgo > 0) moods += MoodChip("Следующий →", BrowseTarget.Stats(monthsAgo - 1))
+        if (shelves.isEmpty()) shelves += YtmShelf("В этом месяце ничего не слушал", emptyList(), null)
+    }
+
+    private fun statsOf(monthsAgo: Int): YtmPage {
+        val from = dev.musiccli.library.PlayLog.monthStart(monthsAgo)
+        val to = dev.musiccli.library.PlayLog.monthStart(monthsAgo - 1)
+        val plays = playLog.all().filter { it.at in from until to }
+        val month = java.text.SimpleDateFormat("LLLL yyyy", java.util.Locale("ru")).format(java.util.Date(from))
+        if (plays.isEmpty()) return YtmPage(title = "Итоги: $month", shelves = mutableListOf())
+        val known = history.entries.value.associateBy { it.track.videoId }
+        val minutes = plays.sumOf { it.durationMs } / 60_000
+        val title = "Итоги: $month"
+        val shelves = mutableListOf<YtmShelf>()
+        val tracks = plays.groupBy { it.videoId }.entries.sortedByDescending { it.value.size }.take(15).map { (id, list) ->
+            val track = known[id]?.track ?: YtTrack(id, list.first().title, list.first().artist,
+                list.first().durationMs.takeIf { it > 0 }, "https://i.ytimg.com/vi/$id/hqdefault.jpg")
+            YtmItem.Track(track, null, note = times(list.size))
+        }
+        val artists = plays.groupBy { it.artist.removeSuffix(" - Topic") }.entries.sortedByDescending { it.value.size }.take(10).map { (artist, list) ->
+            val cover = list.firstNotNullOfOrNull { known[it.videoId]?.track?.thumbnail }
+            YtmItem.Collection(artist, times(list.size), cover, BrowseTarget.Search(artist))
+        }
+        val hours = if (minutes >= 60) "${minutes / 60} ч ${minutes % 60} мин" else "$minutes мин"
+        shelves += YtmShelf("${plays.size} прослушиваний · $hours · ${plays.map { it.videoId }.distinct().size} треков", tracks, null)
+        shelves += YtmShelf("Твои исполнители", artists, null)
+        return YtmPage(title = title, shelves = shelves)
+    }
+
+    private fun times(n: Int) = when {
+        n % 10 in 2..4 && n % 100 !in 12..14 -> "$n раза"
+        else -> "$n раз"
     }
 
     private fun localPage(id: String): YtmPage {

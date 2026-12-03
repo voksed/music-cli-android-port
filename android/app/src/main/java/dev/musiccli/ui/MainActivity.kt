@@ -55,7 +55,24 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(Background.toArgb()), SystemBarStyle.dark(Surface.toArgb()))
         super.onCreate(savedInstanceState)
         App.get(this).player.connect()
+        if (savedInstanceState == null) takeLink(intent)
         setContent { MusicTheme { Root() } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        takeLink(intent)
+    }
+
+    /** A link shared into the app ("Поделиться") or opened with it. */
+    private fun takeLink(intent: android.content.Intent?) {
+        val text = when (intent?.action) {
+            android.content.Intent.ACTION_SEND -> intent.getStringExtra(android.content.Intent.EXTRA_TEXT)
+            android.content.Intent.ACTION_VIEW -> intent.dataString
+            else -> null
+        } ?: return
+        val link = Regex("https?://[^\\s]+").find(text)?.value ?: text.trim().takeIf { it.isNotEmpty() } ?: return
+        App.get(this).links.value = link
     }
 }
 
@@ -99,6 +116,21 @@ private fun Root() {
     }
 
     BackHandler(enabled = playerOpen) { playerOpen = false }
+
+    // Shared links: YouTube opens in the YouTube Music tab, other services are imported.
+    val link by app.links.collectAsState()
+    LaunchedEffect(link) {
+        val l = link ?: return@LaunchedEffect
+        val host = runCatching { android.net.Uri.parse(l).host.orEmpty() }.getOrDefault("")
+        val youtube = host.endsWith("youtube.com") || host == "youtu.be"
+        if (!youtube && l.startsWith("http")) {
+            app.links.value = null
+            app.importer.start(l, null)
+            app.pendingSection.value = dev.musiccli.ytm.BrowseTarget.Mine
+        }
+        playerOpen = false
+        tab = 1
+    }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(

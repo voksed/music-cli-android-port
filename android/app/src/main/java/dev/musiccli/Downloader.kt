@@ -13,7 +13,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import org.json.JSONObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -37,12 +42,18 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
 
     fun consumeMessage() { _messages.value = null }
 
+    /** videoId → where the downloaded file is (content URI or path): those play without the network. */
+    private val registryFile = File(context.filesDir, "downloads.json")
+    private val _saved = MutableStateFlow(loadRegistry())
+    val saved: StateFlow<Map<String, String>> = _saved
+    private val gate = Semaphore(2)
+
     fun download(track: YtTrack) {
         if (track.videoId in _active.value) return
         _active.value = _active.value + (track.videoId to 0f)
         _messages.value = "Скачиваю «${track.title}»…"
         scope.launch {
-            val result = runCatching { save(track) }
+            val result = runCatching { gate.withPermit { save(track) } }
             result.exceptionOrNull()?.let { android.util.Log.w("Downloader", "download ${track.videoId} failed", it) }
             _active.value = _active.value - track.videoId
             _messages.value = result.fold(
@@ -51,6 +62,54 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
             )
         }
     }
+
+    /** A whole playlist, two at a time, skipping what is already on the phone. One message at the end. */
+    fun downloadAll(tracks: List<YtTrack>, name: String) {
+        val todo = tracks.distinctBy { it.videoId }.filter { localUri(it.videoId) == null && it.videoId !in _active.value }
+        if (todo.isEmpty()) { _messages.value = "«$name» уже скачан"; return }
+        _messages.value = "Скачиваю «$name»: ${todo.size} треков. Прогресс — в меню ⋮ у треков"
+        _active.value = _active.value + todo.associate { it.videoId to 0f }
+        scope.launch {
+            val results = todo.map { t ->
+                async {
+                    val r = runCatching { gate.withPermit { save(t) } }
+                    _active.value = _active.value - t.videoId
+                    r.isSuccess
+                }
+            }.awaitAll()
+            val ok = results.count { it }
+            _messages.value = "«$name»: скачано $ok из ${todo.size}" + if (ok < todo.size) " · остальные не удались, попробуй ещё раз" else ""
+        }
+    }
+
+    /** The downloaded copy of [videoId], if it is still there. */
+    fun localUri(videoId: String): android.net.Uri? {
+        val where = _saved.value[videoId] ?: return null
+        val uri = if (where.startsWith("content://")) android.net.Uri.parse(where) else android.net.Uri.fromFile(File(where))
+        val exists = runCatching {
+            if (uri.scheme == "file") File(uri.path!!).exists()
+            else context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.count > 0 } == true
+        }.getOrDefault(false)
+        if (!exists) forget(videoId)
+        return uri.takeIf { exists }
+    }
+
+    @Synchronized
+    private fun remember(videoId: String, where: String) {
+        _saved.value = _saved.value + (videoId to where)
+        runCatching { dev.musiccli.library.writeAtomically(registryFile, JSONObject(_saved.value as Map<*, *>).toString()) }
+    }
+
+    @Synchronized
+    private fun forget(videoId: String) {
+        _saved.value = _saved.value - videoId
+        runCatching { dev.musiccli.library.writeAtomically(registryFile, JSONObject(_saved.value as Map<*, *>).toString()) }
+    }
+
+    private fun loadRegistry(): Map<String, String> = runCatching {
+        val o = JSONObject(registryFile.readText())
+        o.keys().asSequence().associateWith { o.getString(it) }
+    }.getOrDefault(emptyMap())
 
     /** The whole file over SABR into [temp]; returns its MIME type. */
     private fun fetchSabr(videoId: String, temp: File): String {
@@ -77,12 +136,45 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
             temp.outputStream().use { fetch(audio.url, it, track.videoId) }
             audio.mime
         }
+        val tagged = File(context.cacheDir, "download-${track.videoId}.tagged")
         try {
-            return store(track, temp, mime)
+            val file = if (mime == "audio/mp4" && tag(track, temp, tagged)) tagged else temp
+            return store(track, file, mime)
         } finally {
             temp.delete()
+            tagged.delete()
         }
     }
+
+    /** Title, artist, cover and lyrics inside the M4A, for any player that reads the file. */
+    private fun tag(track: YtTrack, src: File, dst: File): Boolean = runCatching {
+        val (song, artist) = dev.musiccli.playback.cleanVideoTitle(track.title, track.artist)
+        val lyrics = runCatching {
+            when (val l = dev.musiccli.App.instance.lyrics.load(dev.musiccli.lyrics.LyricsRequest(
+                "ytm:${track.videoId}", song, artist, "", track.durationMs, null))) {
+                is dev.musiccli.lyrics.LyricsState.Synced -> l.lines.joinToString("\n") { it.text }
+                is dev.musiccli.lyrics.LyricsState.Plain -> l.lines.joinToString("\n")
+                else -> null
+            }
+        }.getOrNull()
+        dev.musiccli.library.Mp4Tags.write(src, dst, dev.musiccli.library.Mp4Tags.Tags(song, artist, null, cover(track), lyrics))
+    }.getOrElse { android.util.Log.w("Downloader", "tags", it); false }
+
+    /** A square JPEG cover: the custom one if set, else the YouTube artwork, letterbox cropped. */
+    private fun cover(track: YtTrack): ByteArray? = runCatching {
+        val custom = dev.musiccli.App.instance.covers.find("ytm:${track.videoId}")
+        val bytes = if (custom != null) context.contentResolver.openInputStream(custom)!!.use { it.readBytes() } else {
+            val url = dev.musiccli.ytm.largeThumbnail(track.thumbnail, 800) ?: "https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg"
+            client.newCall(Request.Builder().url(url).build()).execute().use { it.body!!.bytes() }
+        }
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        // YouTube video thumbnails are 4:3 / 16:9 with bars; the song cover is the square middle.
+        val side = minOf(bmp.width, bmp.height)
+        val square = android.graphics.Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
+        val scaled = if (side > 800) android.graphics.Bitmap.createScaledBitmap(square, 800, 800, true) else square
+        java.io.ByteArrayOutputStream().also { scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+    }.getOrNull()
+
 
     private fun store(track: YtTrack, temp: File, mime: String): String {
         val audio = object { val mime = mime }
@@ -105,6 +197,7 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
             try {
                 resolver.openOutputStream(uri)!!.use { out -> temp.inputStream().use { it.copyTo(out) } }
                 resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+                remember(track.videoId, uri.toString())
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)
                 throw e
@@ -120,6 +213,7 @@ class Downloader(private val context: Context, http: OkHttpClient, private val t
                 throw e
             }
             MediaScannerConnection.scanFile(context, arrayOf(file.path), null, null)
+            remember(track.videoId, file.path)
         }
         return name
     }

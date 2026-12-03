@@ -22,6 +22,10 @@ sealed class BrowseTarget {
     /** Playlists kept on the phone: made here or imported from other services. */
     data object Mine : BrowseTarget()
     data class LocalList(val id: String) : BrowseTarget()
+    /** What was played from YouTube, newest first. */
+    data object History : BrowseTarget()
+    /** Listening summary of a month ([monthsAgo] = 0 is this one). */
+    data class Stats(val monthsAgo: Int) : BrowseTarget()
 
     val needsAccount get() = this is Library || this is Likes || this is Wave || this is DataPlaylist
 
@@ -89,6 +93,8 @@ sealed class YtmItem {
         val radio: BrowseTarget?,
         /** Where this entry sits in its playlist, needed to remove exactly this copy. */
         val occurrence: Occurrence? = null,
+        /** Shown instead of the length, e.g. "12 раз" in the summary. */
+        val note: String? = null,
     ) : YtmItem() {
         override val title get() = track.title
         override val subtitle get() = track.artist

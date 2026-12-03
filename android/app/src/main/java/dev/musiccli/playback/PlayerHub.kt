@@ -46,6 +46,9 @@ private sealed class WaveSource {
     data class Mix(val playlistId: String) : WaveSource()
 }
 
+const val SLEEP_END_OF_TRACK = -1L
+private const val FADE_MS = 8_000L
+
 /** Fewer tracks than this from the YouTube Music radio means it is not offered here. */
 private const val MIN_WAVE = 3
 
@@ -174,6 +177,14 @@ class PlayerHub(private val app: App) {
 
     private fun onTrackChanged(p: Player) {
         val now = _now.value ?: return
+        if (sleepAfterTrack && sleepArmed) {
+            sleepAfterTrack = false
+            _sleep.value = null
+            p.pause()
+            p.seekTo(0)
+            _status.value = "Таймер сна: музыка остановлена"
+        }
+        sleepArmed = true
         lyricsJob?.cancel()
         _lyricsOffset.value = 0
         if (now.isRadio) {
@@ -191,7 +202,7 @@ class PlayerHub(private val app: App) {
             seedPrefs.edit().putString("last", id).apply()
             val thumb = now.artwork?.takeIf { it.startsWith("https://") } ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
             val track = dev.musiccli.ytm.YtTrack(id, now.title, now.artist, now.durationMs.takeIf { it > 0 }, thumb)
-            scope.launch(Dispatchers.IO) { app.history.record(track) }
+            scope.launch(Dispatchers.IO) { app.history.record(track); app.playLog.add(track) }
         }
         maybeContinueWave(p)
     }
@@ -244,7 +255,9 @@ class PlayerHub(private val app: App) {
                 }
             }
             result.onSuccess { (found, source) ->
-                val tracks = found.distinctBy { it.track.videoId }.map { QueueEntry.ytm(it.track) }
+                val tracks = found.distinctBy { it.track.videoId }
+                    .filter { it.track.videoId == seed || !app.dislikes.blocks(it.track) }
+                    .map { QueueEntry.ytm(it.track) }
                 if (tracks.isEmpty()) {
                     _status.value = "«Моя волна» не вернула треки"
                     return@onSuccess
@@ -301,7 +314,8 @@ class PlayerHub(private val app: App) {
             result.onSuccess { (tracks, next) ->
                 val c = controller ?: return@onSuccess
                 val known = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }.toSet()
-                val fresh = tracks.map { QueueEntry.ytm(it.track) }.filter { it.mediaId !in known }.distinctBy { it.mediaId }
+                val fresh = tracks.filterNot { app.dislikes.blocks(it.track) }
+                    .map { QueueEntry.ytm(it.track) }.filter { it.mediaId !in known }.distinctBy { it.mediaId }
                 c.addMediaItems(fresh)
                 wave = if (fresh.isEmpty() && next is WaveSource.Mix) null else next
                 if (fresh.isEmpty() && wave == null) _status.value = "Новых треков в продолжении «Моей волны» нет"
@@ -353,6 +367,56 @@ class PlayerHub(private val app: App) {
             if (meta.artworkUri == custom) continue
             c.replaceMediaItem(i, item.buildUpon().setMediaMetadata(meta.buildUpon().setArtworkUri(custom).build()).build())
         }
+    }
+
+    // --- Sleep timer ----------------------------------------------------------------------
+
+    /** When the music stops: a time, or [SLEEP_END_OF_TRACK]; null when off. */
+    private val _sleep = MutableStateFlow<Long?>(null)
+    val sleep: StateFlow<Long?> = _sleep
+    private var sleepJob: Job? = null
+    private var sleepAfterTrack = false
+    /** Set once the current track has started, so the timer stops at the next change, not this one. */
+    private var sleepArmed = false
+
+    fun sleepIn(minutes: Int) {
+        cancelSleep()
+        val at = System.currentTimeMillis() + minutes * 60_000L
+        _sleep.value = at
+        sleepJob = scope.launch {
+            delay((at - System.currentTimeMillis() - FADE_MS).coerceAtLeast(0))
+            // Fade out over the last seconds rather than cutting off.
+            val c = controller
+            val start = c?.volume ?: 1f
+            val steps = 40
+            for (i in 1..steps) {
+                c?.volume = start * (1f - i.toFloat() / steps)
+                delay(FADE_MS / steps)
+            }
+            c?.pause()
+            c?.volume = start
+            _sleep.value = null
+            _status.value = "Таймер сна: музыка остановлена"
+        }
+        _status.value = "Музыка остановится через $minutes мин"
+    }
+
+    fun sleepAtEndOfTrack() {
+        cancelSleep()
+        sleepAfterTrack = true
+        sleepArmed = false
+        _sleep.value = SLEEP_END_OF_TRACK
+        // The current track is already playing: arm at once so the next change stops.
+        sleepArmed = true
+        _status.value = "Музыка остановится после этого трека"
+    }
+
+    fun cancelSleep() {
+        sleepJob?.cancel()
+        sleepJob = null
+        sleepAfterTrack = false
+        if (_sleep.value != null) controller?.volume = 1f
+        _sleep.value = null
     }
 
     fun say(message: String) { _status.value = message }

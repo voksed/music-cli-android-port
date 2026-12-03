@@ -24,9 +24,16 @@ class App : Application() {
     val dataApi by lazy { DataApi(http, oauth, accounts) }
     val history by lazy { dev.musiccli.library.History(java.io.File(filesDir, "history.json")) }
     val playlists by lazy { dev.musiccli.library.PlaylistStore(java.io.File(filesDir, "playlists.json")) }
-    val recommender by lazy { dev.musiccli.library.Recommender(innerTube, history) }
+    val playLog by lazy { dev.musiccli.library.PlayLog(java.io.File(filesDir, "playlog.tsv")) }
+    val dislikes by lazy { dev.musiccli.library.Dislikes(getSharedPreferences("dislikes", MODE_PRIVATE)) }
+    val searchHistory by lazy { dev.musiccli.library.SearchHistory(getSharedPreferences("search", MODE_PRIVATE)) }
+    /** Links shared into the app or opened with it, waiting for the screens to take them. */
+    val links = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** A YouTube Music tab section to switch to (e.g. "Мои" while a shared playlist imports). */
+    val pendingSection = kotlinx.coroutines.flow.MutableStateFlow<dev.musiccli.ytm.BrowseTarget?>(null)
+    val recommender by lazy { dev.musiccli.library.Recommender(innerTube, history, dislikes) }
     val importer by lazy { dev.musiccli.library.Importer(this, http) }
-    val catalog by lazy { Catalog(innerTube, dataApi, accounts, playlists, recommender) }
+    val catalog by lazy { Catalog(innerTube, dataApi, accounts, playlists, recommender, history, playLog) }
     val radio by lazy { RadioCatalog(http) }
     val lyrics by lazy { LyricsRepository(http, cacheDir) }
     val settings by lazy { Settings(getSharedPreferences("settings", MODE_PRIVATE)) }

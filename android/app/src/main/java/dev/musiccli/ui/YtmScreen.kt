@@ -20,6 +20,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -73,6 +78,8 @@ data class YtmEntry(
     val page: YtmPage? = null,
     val error: String? = null,
     val loadingMore: Int? = null,
+    /** Opened from a shared link to a single video: play it as soon as it loads. */
+    val autoplay: Boolean = false,
 )
 
 class YtmViewModel : ViewModel() {
@@ -93,7 +100,20 @@ class YtmViewModel : ViewModel() {
             val result = runCatching { withContext(Dispatchers.IO) { catalog.page(target) } }
             if (stack.value.last().target != target) return@launch
             update { e -> result.fold({ e.copy(page = it) }, { e.copy(error = it.message ?: "Ошибка загрузки") }) }
+            val e = stack.value.last()
+            if (e.autoplay) {
+                update { it.copy(autoplay = false) }
+                val items = e.page?.shelves?.flatMap { it.items }.orEmpty()
+                if (items.any { it is YtmItem.Track }) App.instance.player.playYtm(items, items.indexOfFirst { it is YtmItem.Track })
+            }
         }
+    }
+
+    /** A YouTube link shared into the app. */
+    fun open(link: String) {
+        val target = BrowseTarget.fromInput(link).getOrElse { App.instance.player.say(it.message ?: "Ссылка не распознана"); return }
+        stack.value = stack.value + YtmEntry(target, stack.value.last().section, autoplay = target is BrowseTarget.Video)
+        load()
     }
 
     /** Reloads without blanking the page, for changes made on the phone (playlists, imports). */
@@ -179,6 +199,19 @@ fun YtmScreen() {
 
     BackHandler(enabled = stack.size > 1) { vm.back() }
 
+    val link by app.links.collectAsState()
+    LaunchedEffect(link) {
+        val l = link ?: return@LaunchedEffect
+        app.links.value = null
+        vm.open(l)
+    }
+    val pendingSection by app.pendingSection.collectAsState()
+    LaunchedEffect(pendingSection) {
+        val t = pendingSection ?: return@LaunchedEffect
+        app.pendingSection.value = null
+        vm.section(t)
+    }
+
     // The phone's playlists change under the page: an import finishes, a track is added.
     val localLists by app.playlists.all.collectAsState()
     LaunchedEffect(localLists) {
@@ -187,9 +220,20 @@ fun YtmScreen() {
     }
 
     Column(Modifier.fillMaxSize()) {
-        SearchField(input, { input = it; inputError = null }, "Поиск или ссылка YouTube", onSubmit = {
-            inputError = vm.search(input)
-        })
+        var focused by remember { mutableStateOf(false) }
+        var typing by remember { mutableStateOf(false) }
+        val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        val submit = { query: String ->
+            input = query
+            typing = false
+            inputError = vm.search(query)
+            if (inputError == null) app.searchHistory.add(query)
+            focus.clearFocus()
+        }
+        SearchField(input, { input = it; inputError = null; typing = true }, "Поиск или ссылка YouTube",
+            onSubmit = { submit(input) },
+            modifier = Modifier.onFocusChanged { focused = it.isFocused })
+        if (focused && (typing || input.isEmpty())) SearchSuggestions(input) { submit(it) }
         inputError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp)) }
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (stack.size > 1) IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
@@ -267,6 +311,12 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
                     val pl = app.playlists.create(page.title, allTracks.map { it.track }, "YouTube")
                     app.player.say("Сохранено в «Мои»: «${pl.name}», ${pl.tracks.size} треков")
                 }) { Icon(Icons.Default.LibraryAdd, "Сохранить к себе") }
+                // Everything on a playlist page, for listening without the network.
+                val downloadable = allTracks.size > 1 && entry.target !is BrowseTarget.Search &&
+                    entry.target != BrowseTarget.Home && entry.target != BrowseTarget.Explore && entry.target !is BrowseTarget.Stats
+                if (downloadable) IconButton(onClick = { app.downloads.downloadAll(allTracks.map { it.track }, page.title) }) {
+                    Icon(Icons.Default.Download, "Скачать всё")
+                }
                 // A collection page plays as a whole, like "Играть папку".
                 if (allTracks.size > 1 && entry.target !is BrowseTarget.Search) {
                     IconButton(onClick = { app.player.play(allTracks.shuffled().map { QueueEntry.ytm(it.track) }) }) {
@@ -298,6 +348,12 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
                         Spacer(Modifier.width(6.dp))
                         Text("Новый")
                     }
+                }
+            }
+            item {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.navigate(BrowseTarget.History) }) { Text("История") }
+                    OutlinedButton(onClick = { vm.navigate(BrowseTarget.Stats(0)) }) { Text("Итоги месяца") }
                 }
             }
             item { ImportProgressCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
@@ -332,7 +388,7 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
                     when (val item = shelf.items[i]) {
                         is YtmItem.Track -> TrackRow(item.title, item.subtitle,
                             app.covers.find("ytm:" + item.track.videoId)?.also { coversVersion } ?: item.thumbnail,
-                            item.track.durationMs?.let(::formatTime), active = nowId == "ytm:${item.track.videoId}",
+                            item.note ?: item.track.durationMs?.let(::formatTime), active = nowId == "ytm:${item.track.videoId}",
                             extra = {
                                 TrackMenu(item.track, item.radio,
                                     playlist = entry.target.takeIf { entry.editable },
@@ -368,5 +424,42 @@ private fun Card(item: YtmItem, onClick: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
         Text(item.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Muted)
+    }
+}
+
+/** Recent searches and what YouTube suggests for the text being typed. */
+@Composable
+private fun SearchSuggestions(input: String, onPick: (String) -> Unit) {
+    val app = App.instance
+    val history by app.searchHistory.items.collectAsState()
+    var remote by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(input) {
+        remote = emptyList()
+        if (input.isBlank() || input.startsWith("http")) return@LaunchedEffect
+        kotlinx.coroutines.delay(250)
+        remote = withContext(Dispatchers.IO) { app.innerTube.suggestions(input) }
+    }
+    val past = if (input.isBlank()) history.take(8) else history.filter { it.contains(input.trim(), ignoreCase = true) }.take(3)
+    val rest = remote.filterNot { r -> past.any { it.equals(r, ignoreCase = true) } }
+    if (past.isEmpty() && rest.isEmpty()) return
+    androidx.compose.material3.Surface(color = Surface, shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Column(Modifier.padding(vertical = 4.dp)) {
+            past.forEach { q ->
+                Row(Modifier.fillMaxWidth().clickable { onPick(q) }.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.History, null, tint = Muted, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(q, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { app.searchHistory.remove(q) }) { Icon(Icons.Default.Close, "Убрать из истории", tint = Muted, modifier = Modifier.size(18.dp)) }
+                }
+            }
+            rest.forEach { q ->
+                Row(Modifier.fillMaxWidth().clickable { onPick(q) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Search, null, tint = Muted, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(q, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
     }
 }

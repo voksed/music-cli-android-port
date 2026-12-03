@@ -79,6 +79,8 @@ class PlaybackService : MediaSessionService() {
         val resolving = ResolvingDataSource.Factory(upstream) { spec: DataSpec ->
             if (spec.uri.scheme != "ytm") return@Factory spec
             val id = spec.uri.host ?: ""
+            // A downloaded track plays from the phone: no network, no waiting.
+            app.downloads.localUri(id)?.let { return@Factory spec.withUri(it) }
             if (id !in sabrFailed) return@Factory spec.withUri(android.net.Uri.parse("sabr://$id"))
             val audio = app.innerTube.resolve(id)
             spec.withUri(android.net.Uri.parse(audio.url))

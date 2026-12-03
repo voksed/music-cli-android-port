@@ -14,7 +14,7 @@ import kotlinx.coroutines.runBlocking
  * last tracks of different artists (and the most played one), minus what was heard already.
  * Works for guests and where YouTube Music itself is not offered.
  */
-class Recommender(private val tube: InnerTube, private val history: History) {
+class Recommender(private val tube: InnerTube, private val history: History, private val dislikes: Dislikes) {
 
     private var cache: Triple<List<String>, Long, List<YtmShelf>>? = null
 
@@ -23,17 +23,18 @@ class Recommender(private val tube: InnerTube, private val history: History) {
         if (entries.isEmpty()) return emptyList()
         val seeds = seeds(entries)
         val ids = seeds.map { it.videoId }
-        cache?.let { (key, at, shelves) -> if (key == ids && System.currentTimeMillis() - at < TTL_MS) return shelves }
+        cache?.let { (k, at, shelves) -> if (k == ids + dislikes.count.toString() && System.currentTimeMillis() - at < TTL_MS) return shelves }
 
         val mixes = runBlocking(Dispatchers.IO) {
             seeds.map { seed ->
                 async {
                     runCatching { tube.youtubeMix(seed.videoId, "RD${seed.videoId}") }.getOrDefault(emptyList())
-                        .map { it.track }.filter { it.videoId != seed.videoId }
+                        .map { it.track }.filter { it.videoId != seed.videoId && !dislikes.blocks(it) }
                 }
             }.awaitAll()
         }
         val heard = entries.take(80).map { it.track.videoId }.toSet()
+        val key = ids + dislikes.count.toString()
 
         // Round-robin over the mixes so no single seed takes over the shelf.
         val fresh = mixes.map { m -> m.filter { it.videoId !in heard } }
@@ -51,7 +52,7 @@ class Recommender(private val tube: InnerTube, private val history: History) {
             if (mix.size >= 5) shelves += YtmShelf("Похоже на «$name»", mix.take(20).map(::item), null, cards = true)
         }
         shelves += YtmShelf("Ты недавно слушал", entries.take(20).map { item(it.track) }, null, cards = true)
-        cache = Triple(ids, System.currentTimeMillis(), shelves)
+        cache = Triple(key, System.currentTimeMillis(), shelves)
         return shelves
     }
 
@@ -59,7 +60,7 @@ class Recommender(private val tube: InnerTube, private val history: History) {
     private fun seeds(entries: List<History.Entry>): List<YtTrack> {
         val out = mutableListOf<YtTrack>()
         val artists = mutableSetOf<String>()
-        for (e in entries.take(40)) {
+        for (e in entries.take(40).filterNot { dislikes.blocks(it.track) }) {
             if (artists.add(e.track.artist.lowercase().trim())) out += e.track
             if (out.size == 3) break
         }

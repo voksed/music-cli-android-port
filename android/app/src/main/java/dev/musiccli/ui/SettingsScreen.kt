@@ -175,9 +175,19 @@ fun SettingsScreen() {
         }) { Text("Очистить кэш текстов") }
         OutlinedButton(onClick = {
             app.history.clear()
+            app.playLog.clear()
             app.recommender.invalidate()
-            app.player.say("История прослушиваний очищена: рекомендации начнутся заново")
+            app.player.say("История прослушиваний и итоги очищены: рекомендации начнутся заново")
         }) { Text("Очистить историю и рекомендации") }
+        OutlinedButton(onClick = {
+            app.dislikes.clear()
+            app.recommender.invalidate()
+            app.player.say("Список «Не рекомендовать» очищен")
+        }) { Text("Очистить «Не рекомендовать»") }
+        OutlinedButton(onClick = {
+            app.searchHistory.clear()
+            app.player.say("История поиска очищена")
+        }) { Text("Очистить историю поиска") }
         Text("«Для тебя» на главной собирается из истории прослушиваний на YouTube. Она хранится только на телефоне",
             color = Muted, fontSize = 13.sp)
         Text("Скачанные треки лежат в Music/music-cli", color = Muted, fontSize = 13.sp)
