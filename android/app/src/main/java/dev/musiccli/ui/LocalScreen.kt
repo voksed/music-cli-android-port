@@ -71,6 +71,8 @@ fun LocalScreen(hasPermission: Boolean, onRequestPermission: () -> Unit) {
     val reversed by vm.reversed.collectAsState()
     val sort by app.settings.sort.collectAsState()
     val now by app.player.now.collectAsState()
+    // Re-read covers when one is picked by hand.
+    @Suppress("UNUSED_VARIABLE") val coversVersion by app.covers.version.collectAsState()
 
     if (!hasPermission) {
         CenterMessage("Нужен доступ к аудиофайлам, чтобы показать твою музыку") {
@@ -124,7 +126,7 @@ fun LocalScreen(hasPermission: Boolean, onRequestPermission: () -> Unit) {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(list.size, key = { list[it].id }) { i ->
                     val t = list[i]
-                    TrackRow(t.title, "${t.artist} · ${t.album}".trimEnd(' ', '·'), t.albumArtUri, t.badge,
+                    TrackRow(t.title, "${t.artist} · ${t.album}".trimEnd(' ', '·'), t.coverUri.also { coversVersion }, t.badge,
                         active = now?.mediaId == "local:${t.uri}") {
                         app.player.play(list.map(QueueEntry::local), i)
                     }
@@ -147,6 +149,7 @@ private fun PlayButtons(onPlay: () -> Unit, onShuffle: () -> Unit, count: Int) {
 private fun FolderBrowser(all: List<LocalTrack>, path: String, open: (String) -> Unit, nowId: String?) {
     val app = App.instance
     val node = remember(all, path) { LocalLibrary.folder(all, path) }
+    @Suppress("UNUSED_VARIABLE") val coversVersion by app.covers.version.collectAsState()
     androidx.activity.compose.BackHandler(enabled = path.isNotEmpty()) { open(path.substringBeforeLast('/', "")) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -172,7 +175,7 @@ private fun FolderBrowser(all: List<LocalTrack>, path: String, open: (String) ->
             }
             items(node.tracks.size, key = { "t:" + node.tracks[it].id }) { i ->
                 val t = node.tracks[i]
-                TrackRow(t.title, t.artist, t.albumArtUri, t.badge, active = nowId == "local:${t.uri}") {
+                TrackRow(t.title, t.artist, t.coverUri.also { coversVersion }, t.badge, active = nowId == "local:${t.uri}") {
                     app.player.play(node.tracks.map(QueueEntry::local), i)
                 }
             }

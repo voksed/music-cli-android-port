@@ -213,6 +213,7 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
     var creating by remember { mutableStateOf(false) }
     if (creating) CreatePlaylistDialog(onDismiss = { creating = false }, onCreated = { vm.load() })
     val allTracks = page.shelves.flatMap { it.items }.filterIsInstance<YtmItem.Track>()
+    val coversVersion by app.covers.version.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         if (page.title.isNotBlank()) item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -255,7 +256,8 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
             } else {
                 items(shelf.items.size, key = { "s$shelfIndex-$it" }) { i ->
                     when (val item = shelf.items[i]) {
-                        is YtmItem.Track -> TrackRow(item.title, item.subtitle, item.thumbnail,
+                        is YtmItem.Track -> TrackRow(item.title, item.subtitle,
+                            app.covers.find("ytm:" + item.track.videoId)?.also { coversVersion } ?: item.thumbnail,
                             item.track.durationMs?.let(::formatTime), active = nowId == "ytm:${item.track.videoId}",
                             extra = {
                                 TrackMenu(item.track, item.radio,

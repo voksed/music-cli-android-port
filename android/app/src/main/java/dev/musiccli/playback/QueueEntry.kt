@@ -19,15 +19,16 @@ object QueueEntry {
     private const val RADIO = "radio:"
     const val EXTRA_PATH = "path"
     const val EXTRA_ALBUM = "album"
+    const val EXTRA_ALBUM_ID = "album_id"
 
     fun local(t: LocalTrack): MediaItem = MediaItem.Builder()
         .setMediaId(LOCAL + t.uri)
         .setUri(t.uri)
         .setMediaMetadata(MediaMetadata.Builder()
             .setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album)
-            .setArtworkUri(t.albumArtUri)
+            .setArtworkUri(t.coverUri)
             .setDurationMs(t.durationMs)
-            .setExtras(Bundle().apply { putString(EXTRA_PATH, t.path); putString(EXTRA_ALBUM, t.album) })
+            .setExtras(Bundle().apply { putString(EXTRA_PATH, t.path); putString(EXTRA_ALBUM, t.album); putLong(EXTRA_ALBUM_ID, t.albumId) })
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .build())
         .build()
@@ -37,7 +38,7 @@ object QueueEntry {
         .setUri("ytm://${t.videoId}")
         .setMediaMetadata(MediaMetadata.Builder()
             .setTitle(t.title).setArtist(t.artist)
-            .setArtworkUri(largeThumbnail(t.thumbnail)?.let(Uri::parse))
+            .setArtworkUri(dev.musiccli.App.instance.covers.find(YTM + t.videoId) ?: largeThumbnail(t.thumbnail)?.let(Uri::parse))
             .apply { t.durationMs?.let { setDurationMs(it) } }
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .build())
@@ -48,6 +49,7 @@ object QueueEntry {
         .setUri(s.url)
         .setMediaMetadata(MediaMetadata.Builder()
             .setTitle(s.name).setStation(s.name)
+            .setArtworkUri(dev.musiccli.App.instance.covers.find(RADIO + s.url))
             .setArtist(listOf(s.codec, if (s.bitrate > 0) "${s.bitrate}k" else "", s.country).filter { it.isNotBlank() }.joinToString(" · "))
             .setMediaType(MediaMetadata.MEDIA_TYPE_RADIO_STATION)
             .build())

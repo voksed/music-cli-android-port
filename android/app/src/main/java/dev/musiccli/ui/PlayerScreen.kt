@@ -183,6 +183,7 @@ fun PlayerScreen(onClose: () -> Unit) {
             ToggleIcon(Icons.Default.SelfImprovement, "Zen", view == PlayerView.ZEN) {
                 view = if (view == PlayerView.ZEN) PlayerView.COVER else PlayerView.ZEN
             }
+            CoverButton(n)
             if (n.isYtm) {
                 val id = n.mediaId.removePrefix("ytm:")
                 TrackMenu(dev.musiccli.ytm.YtTrack(id, n.title, n.artist, n.durationMs.takeIf { it > 0 }, n.artwork))

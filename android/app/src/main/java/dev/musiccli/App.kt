@@ -30,6 +30,7 @@ class App : Application() {
     val youtubeWeb by lazy { dev.musiccli.ytm.YouTubeWeb(this, http) }
     val sabr by lazy { dev.musiccli.ytm.SabrStream(http, youtubeWeb) }
     val sabrCache by lazy { dev.musiccli.playback.SabrCache(java.io.File(cacheDir, "sabr"), sabr) }
+    val covers by lazy { CoverStore(this) }
     val downloads by lazy { Downloader(this, http, innerTube, sabr) }
     val updater by lazy { dev.musiccli.update.Updater(this, http, getSharedPreferences("update", MODE_PRIVATE)) }
 

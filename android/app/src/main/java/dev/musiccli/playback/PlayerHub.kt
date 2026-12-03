@@ -33,6 +33,8 @@ data class NowPlaying(
     val isRadio: Boolean,
     val isYtm: Boolean,
     val path: String?,
+    /** Local album id, for album-wide custom covers. */
+    val albumId: Long? = null,
 )
 
 data class Progress(val positionMs: Long = 0, val durationMs: Long = 0, val bufferedMs: Long = 0)
@@ -90,6 +92,14 @@ class PlayerHub(private val app: App) {
     private var ticker: Job? = null
 
     init {
+        // A cover picked by hand shows at once: in the player, and in the notification.
+        scope.launch {
+            var first = true
+            app.covers.version.collect {
+                if (first) { first = false; return@collect }
+                controller?.let { c -> sync(c); refreshArtwork(c) }
+            }
+        }
         // Playback errors also go to the snackbar: the player's own line is cleared on the next track.
         scope.launch { PlaybackEvents.error.collect { message -> if (message != null) _status.value = message } }
     }
@@ -153,11 +163,12 @@ class PlayerHub(private val app: App) {
             title = (m.title ?: live.title)?.toString() ?: "",
             artist = (m.artist ?: live.artist)?.toString() ?: "",
             album = m.albumTitle?.toString() ?: "",
-            artwork = m.artworkUri?.toString(),
+            artwork = (app.covers.find(item.mediaId, m.extras?.getLong(QueueEntry.EXTRA_ALBUM_ID)?.takeIf { it != 0L }) ?: m.artworkUri)?.toString(),
             durationMs = m.durationMs ?: 0,
             isRadio = QueueEntry.isRadio(item),
             isYtm = QueueEntry.isYtm(item),
             path = m.extras?.getString(QueueEntry.EXTRA_PATH),
+            albumId = m.extras?.getLong(QueueEntry.EXTRA_ALBUM_ID)?.takeIf { it != 0L },
         )
     }
 
@@ -302,6 +313,18 @@ class PlayerHub(private val app: App) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    /** Pushes a changed cover into the queue's metadata, so the notification picks it up. */
+    private fun refreshArtwork(c: MediaController) {
+        for (i in 0 until c.mediaItemCount) {
+            val item = c.getMediaItemAt(i)
+            val meta = item.mediaMetadata
+            val albumId = meta.extras?.getLong(QueueEntry.EXTRA_ALBUM_ID)?.takeIf { it != 0L }
+            val custom = app.covers.find(item.mediaId, albumId) ?: continue
+            if (meta.artworkUri == custom) continue
+            c.replaceMediaItem(i, item.buildUpon().setMediaMetadata(meta.buildUpon().setArtworkUri(custom).build()).build())
         }
     }
 

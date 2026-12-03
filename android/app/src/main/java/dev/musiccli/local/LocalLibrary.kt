@@ -24,6 +24,9 @@ data class LocalTrack(
 ) {
     val albumArtUri: Uri get() = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
 
+    /** A cover the user picked for this track or its album, else the album art from the media library. */
+    val coverUri: Uri get() = dev.musiccli.App.instance.covers.find("local:$uri", albumId) ?: albumArtUri
+
     /** Short codec label for the list, e.g. "FLAC" or "MP3 320k". */
     val badge: String
         get() {
