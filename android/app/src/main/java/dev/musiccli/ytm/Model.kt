@@ -19,6 +19,9 @@ sealed class BrowseTarget {
     data object Wave : BrowseTarget()
     /** A playlist read through the YouTube Data API (OAuth sign-in). */
     data class DataPlaylist(val id: String) : BrowseTarget()
+    /** Playlists kept on the phone: made here or imported from other services. */
+    data object Mine : BrowseTarget()
+    data class LocalList(val id: String) : BrowseTarget()
 
     val needsAccount get() = this is Library || this is Likes || this is Wave || this is DataPlaylist
 
@@ -108,16 +111,25 @@ sealed class Occurrence {
     data class Music(override val key: String) : Occurrence()
     /** `playlistItems` id from the Data API. */
     data class Data(override val key: String) : Occurrence()
+    /** A track in a playlist on the phone. */
+    data class Local(override val key: String) : Occurrence()
 }
 
 sealed class Mutation {
     data class Create(val title: String) : Mutation()
-    data class Add(val playlist: BrowseTarget, val videoId: String) : Mutation()
+    /** [track] is needed for playlists on the phone, which keep the track's details. */
+    data class Add(val playlist: BrowseTarget, val videoId: String, val track: YtTrack? = null) : Mutation()
     data class Remove(val playlist: BrowseTarget, val videoId: String, val occurrence: Occurrence) : Mutation()
     data class Rate(val videoId: String, val liked: Boolean) : Mutation()
 }
 
-data class YtmShelf(val title: String, val items: List<YtmItem>, val continuation: String?)
+data class YtmShelf(
+    val title: String,
+    val items: List<YtmItem>,
+    val continuation: String?,
+    /** Shown as a row of cards rather than a list (recommendations). */
+    val cards: Boolean = false,
+)
 
 data class MoodChip(val label: String, val target: BrowseTarget)
 

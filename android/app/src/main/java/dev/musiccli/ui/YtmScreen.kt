@@ -19,9 +19,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LibraryAdd
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Waves
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -88,6 +93,17 @@ class YtmViewModel : ViewModel() {
             val result = runCatching { withContext(Dispatchers.IO) { catalog.page(target) } }
             if (stack.value.last().target != target) return@launch
             update { e -> result.fold({ e.copy(page = it) }, { e.copy(error = it.message ?: "Ошибка загрузки") }) }
+        }
+    }
+
+    /** Reloads without blanking the page, for changes made on the phone (playlists, imports). */
+    fun refresh() {
+        val target = stack.value.last().target
+        viewModelScope.launch {
+            val result = runCatching { withContext(Dispatchers.IO) { catalog.page(target) } }
+            if (stack.value.last().target != target) return@launch
+            result.onSuccess { page -> update { it.copy(page = page, error = null) } }
+                .onFailure { e -> if (target is BrowseTarget.LocalList) back() else update { it.copy(error = e.message) } }
         }
     }
 
@@ -163,6 +179,13 @@ fun YtmScreen() {
 
     BackHandler(enabled = stack.size > 1) { vm.back() }
 
+    // The phone's playlists change under the page: an import finishes, a track is added.
+    val localLists by app.playlists.all.collectAsState()
+    LaunchedEffect(localLists) {
+        val t = vm.stack.value.last().target
+        if (t == BrowseTarget.Mine || t is BrowseTarget.LocalList) vm.refresh()
+    }
+
     Column(Modifier.fillMaxSize()) {
         SearchField(input, { input = it; inputError = null }, "Поиск или ссылка YouTube", onSubmit = {
             inputError = vm.search(input)
@@ -173,6 +196,7 @@ fun YtmScreen() {
             val sections = buildList {
                 add("Главная" to BrowseTarget.Home)
                 add("Навигатор" to BrowseTarget.Explore)
+                add("Мои" to BrowseTarget.Mine)
                 if (session.signedIn) {
                     add("Библиотека" to BrowseTarget.Library)
                     add("Лайки" to BrowseTarget.Likes)
@@ -209,12 +233,40 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
     val app = App.instance
     var creating by remember { mutableStateOf(false) }
     if (creating) CreatePlaylistDialog(onDismiss = { creating = false }, onCreated = { vm.load() })
+    var importing by remember { mutableStateOf(false) }
+    if (importing) ImportDialog { importing = false }
+    // Closing the dialog hands focus back to the search field, which pops the keyboard up.
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(importing) { if (!importing) { kotlinx.coroutines.delay(50); focus.clearFocus() } }
+    var creatingLocal by remember { mutableStateOf(false) }
+    if (creatingLocal) NameDialog("Новый плейлист на телефоне", "", "Создать", { creatingLocal = false }) { app.playlists.create(it) }
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    val local = entry.target as? BrowseTarget.LocalList
+    if (local != null && renaming) NameDialog("Переименовать", page.title, "Сохранить", { renaming = false }) { app.playlists.rename(local.id, it) }
+    if (local != null && deleting) AlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text("Удалить «${page.title}»?") },
+        text = { Text("Плейлист удалится с телефона. Скачанные треки останутся.") },
+        confirmButton = { TextButton(onClick = { deleting = false; app.playlists.delete(local.id); vm.back() }) { Text("Удалить") } },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text("Отмена") } },
+    )
     val allTracks = page.shelves.flatMap { it.items }.filterIsInstance<YtmItem.Track>()
     val coversVersion by app.covers.version.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         if (page.title.isNotBlank()) item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(page.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (local != null) {
+                    IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "Переименовать") }
+                    IconButton(onClick = { deleting = true }) { Icon(Icons.Default.Delete, "Удалить плейлист") }
+                }
+                // Any YouTube playlist or album can be kept on the phone as it is.
+                val keepable = entry.target is BrowseTarget.Playlist || entry.target is BrowseTarget.Browse || entry.target is BrowseTarget.DataPlaylist
+                if (keepable && allTracks.isNotEmpty()) IconButton(onClick = {
+                    val pl = app.playlists.create(page.title, allTracks.map { it.track }, "YouTube")
+                    app.player.say("Сохранено в «Мои»: «${pl.name}», ${pl.tracks.size} треков")
+                }) { Icon(Icons.Default.LibraryAdd, "Сохранить к себе") }
                 // A collection page plays as a whole, like "Играть папку".
                 if (allTracks.size > 1 && entry.target !is BrowseTarget.Search) {
                     IconButton(onClick = { app.player.play(allTracks.shuffled().map { QueueEntry.ytm(it.track) }) }) {
@@ -233,6 +285,31 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
                 Text("Новый плейлист")
             }
         }
+        if (entry.target == BrowseTarget.Mine) {
+            item {
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { importing = true }) {
+                        Icon(Icons.Default.SwapHoriz, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Перенести музыку")
+                    }
+                    OutlinedButton(onClick = { creatingLocal = true }) {
+                        Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Новый")
+                    }
+                }
+            }
+            item { ImportProgressCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            if (page.shelves.isEmpty()) item {
+                Text("Здесь будут плейлисты на телефоне. Перенеси их из Spotify, Яндекс Музыки, Apple Music, Deezer " +
+                    "или из списка треков, либо создай новый и добавляй треки через ⋮ → «Добавить в плейлист».",
+                    color = Muted, modifier = Modifier.padding(16.dp))
+            }
+        }
+        if (local != null && page.shelves.isEmpty()) item {
+            Text("Плейлист пуст. Добавляй треки через ⋮ → «Добавить в плейлист».", color = Muted, modifier = Modifier.padding(16.dp))
+        }
         if (page.moods.isNotEmpty()) item {
             LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(page.moods) { mood -> AssistChip(onClick = { vm.navigate(mood.target) }, label = { Text(mood.label) }) }
@@ -244,7 +321,7 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
                 Text(shelf.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp))
             }
-            if (collections && entry.target != BrowseTarget.Library) {
+            if ((collections || shelf.cards) && entry.target != BrowseTarget.Library && entry.target != BrowseTarget.Mine) {
                 item(key = "r$shelfIndex") {
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(shelf.items.size) { i -> Card(shelf.items[i]) { onItem(shelf.items, i, vm) } }
@@ -262,7 +339,7 @@ private fun PageContent(entry: YtmEntry, page: YtmPage, nowId: String?, session:
                                     occurrence = item.occurrence, onRemoved = { vm.load() })
                             }) { app.player.playYtm(shelf.items, i) }
                         is YtmItem.Collection -> TrackRow(item.title, item.subtitle, item.thumbnail,
-                            trailing = if (item.editable) "мой" else null) { vm.navigate(item.target, item.editable) }
+                            trailing = if (item.editable && item.target !is BrowseTarget.LocalList) "мой" else null) { vm.navigate(item.target, item.editable) }
                     }
                 }
             }

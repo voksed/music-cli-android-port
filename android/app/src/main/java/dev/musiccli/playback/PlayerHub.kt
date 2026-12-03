@@ -186,7 +186,13 @@ class PlayerHub(private val app: App) {
                 _lyrics.value = withContext(Dispatchers.IO) { app.lyrics.load(req) }
             }
         }
-        if (now.isYtm) seedPrefs.edit().putString("last", now.mediaId.removePrefix("ytm:")).apply()
+        if (now.isYtm) {
+            val id = now.mediaId.removePrefix("ytm:")
+            seedPrefs.edit().putString("last", id).apply()
+            val thumb = now.artwork?.takeIf { it.startsWith("https://") } ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+            val track = dev.musiccli.ytm.YtTrack(id, now.title, now.artist, now.durationMs.takeIf { it > 0 }, thumb)
+            scope.launch(Dispatchers.IO) { app.history.record(track) }
+        }
         maybeContinueWave(p)
     }
 
@@ -307,12 +313,12 @@ class PlayerHub(private val app: App) {
     private val seedPrefs = app.getSharedPreferences("wave", android.content.Context.MODE_PRIVATE)
 
     /**
-     * "Моя волна" from whatever there is: the playing YouTube track, else [fallbackSeed]
-     * (e.g. the first track on screen), else the last one played, else today's first hit.
+     * "Моя волна" from whatever there is: the playing YouTube track, else the last one
+     * played, else [fallbackSeed] (e.g. the first track on screen), else today's first hit.
      */
     fun startWaveAnywhere(fallbackSeed: String?) {
         val playing = _now.value?.takeIf { it.isYtm }?.mediaId?.removePrefix("ytm:")
-        val seed = playing ?: fallbackSeed ?: seedPrefs.getString("last", null)
+        val seed = playing ?: seedPrefs.getString("last", null) ?: fallbackSeed
         if (seed != null) { startWave(dev.musiccli.ytm.waveTarget(seed, null)); return }
         _status.value = "Загружаю «Мою волну»…"
         scope.launch {

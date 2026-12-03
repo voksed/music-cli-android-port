@@ -98,11 +98,13 @@ fun TrackMenu(
                     leadingIcon = { Icon(Icons.Default.FavoriteBorder, null) },
                     onClick = { open = false; runEdit(Mutation.Rate(track.videoId, false), "Лайк убран") },
                 )
-                DropdownMenuItem(
-                    text = { Text("Добавить в плейлист…") },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
-                    onClick = { open = false; picking = true },
-                )
+            }
+            DropdownMenuItem(
+                text = { Text("Добавить в плейлист…") },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) },
+                onClick = { open = false; picking = true },
+            )
+            if (session.writable || playlist is BrowseTarget.LocalList) {
                 if (playlist != null && occurrence != null) DropdownMenuItem(
                     text = { Text("Удалить из этого плейлиста") },
                     leadingIcon = { Icon(Icons.Default.RemoveCircleOutline, null) },
@@ -120,27 +122,43 @@ fun TrackMenu(
 @Composable
 private fun PlaylistPicker(track: YtTrack, onDismiss: () -> Unit) {
     val app = App.instance
-    var lists by remember { mutableStateOf<List<YtmItem.Collection>?>(null) }
+    val session by app.accounts.session.collectAsState()
+    val local by app.playlists.all.collectAsState()
+    var remote by remember { mutableStateOf<List<YtmItem.Collection>?>(if (session.writable) null else emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var naming by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        runCatching { withContext(Dispatchers.IO) { app.catalog.editablePlaylists() } }
-            .onSuccess { lists = it }.onFailure { error = it.message }
+        if (session.writable) runCatching { withContext(Dispatchers.IO) { app.catalog.editablePlaylists() } }
+            .onSuccess { remote = it }.onFailure { remote = emptyList(); error = it.message }
+    }
+    if (naming) NameDialog("Новый плейлист на телефоне", "", "Создать", { naming = false; onDismiss() }) { name ->
+        val pl = app.playlists.create(name, listOf(track))
+        app.player.say("Добавлено в «${pl.name}»")
+    }
+    val lists = remote?.let { r ->
+        local.map { YtmItem.Collection(it.name, "на телефоне", null, BrowseTarget.LocalList(it.id), editable = true) } + r
     }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Добавить «${track.title}»") },
         text = {
             when {
-                error != null -> Text(error!!)
                 lists == null -> CircularProgressIndicator()
-                lists!!.isEmpty() -> Text("У аккаунта нет своих плейлистов. Создай его в «Библиотеке»")
-                else -> LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(lists!!) { pl ->
-                        Text(pl.title, modifier = Modifier.fillMaxWidth().clickable {
-                            onDismiss()
-                            runEdit(Mutation.Add(pl.target, track.videoId), "Добавлено в «${pl.title}»")
-                        }.padding(vertical = 12.dp))
+                else -> LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                    item {
+                        Text("+ Новый плейлист на телефоне", modifier = Modifier.fillMaxWidth().clickable { naming = true }.padding(vertical = 12.dp))
                     }
+                    items(lists) { pl ->
+                        Column(Modifier.fillMaxWidth().clickable {
+                            onDismiss()
+                            runEdit(Mutation.Add(pl.target, track.videoId, track), "Добавлено в «${pl.title}»")
+                        }.padding(vertical = 10.dp)) {
+                            Text(pl.title)
+                            Text(if (pl.target is BrowseTarget.LocalList) "на телефоне" else "аккаунт YouTube", color = Muted,
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    error?.let { e -> item { Text("Плейлисты аккаунта: $e", color = Muted) } }
                 }
             }
         },

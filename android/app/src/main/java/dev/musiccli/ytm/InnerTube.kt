@@ -46,11 +46,11 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
         // Where YouTube Music is not offered its home is empty; youtube.com's YouTube Music
         // channel has the same kind of shelves (hits, new releases, charts, moods).
         if ((target == BrowseTarget.Home || target == BrowseTarget.Explore) && continuation == null) {
+            // Also when music.youtube.com itself is out of reach (blocked by the network).
             return try {
                 pageInner(target, null)
             } catch (e: YtmException) {
-                if (e.message != YtmException.region().message) throw e
-                youtubeMusicChannel()
+                runCatching { youtubeMusicChannel() }.getOrElse { throw e }
             }
         }
         // YouTube Music "stations" (RDCLAK…) and some playlists only open on youtube.com there.
@@ -83,7 +83,7 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
                 .put("playlistId", "RDTMAK5uy_kset8DisdE7LSD4TNjEVvrKRTmG7a56sY")
                 .put("isAudioOnly", true).put("enablePersistentPlaylistPanel", true)
                 .put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
-            is BrowseTarget.DataPlaylist -> throw YtmException.denied()
+            is BrowseTarget.DataPlaylist, BrowseTarget.Mine, is BrowseTarget.LocalList -> throw YtmException.denied()
             is BrowseTarget.Video -> error("handled above")
         }
         if (target.needsAccount && cookies() == null) throw YtmException.denied()
@@ -243,6 +243,53 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
         return out
     }
 
+    /** Tracks a search finds, YouTube Music first, then plain YouTube. */
+    fun searchTracks(query: String): List<YtTrack> =
+        search(query).shelves.flatMap { it.items }.filterIsInstance<YtmItem.Track>().map { it.track }.distinctBy { it.videoId }
+
+    /**
+     * The YouTube track that best stands for [title] by [artist] from another service:
+     * words of the title and the artist, length when known, and no covers or live takes
+     * unless that is what was asked for. Null if nothing is close enough.
+     */
+    fun match(artist: String, title: String, durationMs: Long?): YtTrack? {
+        val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
+        if (query.isBlank()) return null
+        val candidates = searchTracks(query).take(10)
+        // A one-letter title ("L") is all there is to go by.
+        val wantTitle = words(title).ifEmpty { title.lowercase().split(NON_WORD).filter { it.isNotEmpty() }.toSet() }
+        val wantArtist = words(artist)
+        val asked = (title + " " + artist).lowercase()
+        var best: Pair<Double, YtTrack>? = null
+        candidates.forEachIndexed { rank, c ->
+            val hay = words(c.title + " " + c.artist)
+            val titleScore = if (wantTitle.isEmpty()) 0.0 else wantTitle.count { it in hay }.toDouble() / wantTitle.size
+            if (titleScore < 0.5) return@forEachIndexed
+            val artistScore = if (wantArtist.isEmpty()) 0.5 else wantArtist.count { it in hay }.toDouble() / wantArtist.size
+            val lengthScore = if (durationMs == null || c.durationMs == null) 0.0 else {
+                val diff = kotlin.math.abs(durationMs - c.durationMs) / 1000
+                when { diff <= 5 -> 1.0; diff <= 15 -> 0.5; diff <= 40 -> 0.0; else -> -1.0 }
+            }
+            val titleWords = c.title.lowercase().split(NON_WORD).toSet()
+            val unwanted = UNWANTED.count { u ->
+                (if (' ' in u) u in c.title.lowercase() else u in titleWords) && u !in asked
+            } * 0.7
+            // The artist's own channel (or "Artist - Topic") over re-uploads by lyrics channels.
+            val channel = words(c.artist)
+            val own = if (wantArtist.isNotEmpty() && wantArtist.count { it in channel } * 2 >= wantArtist.size) 0.6 else 0.0
+            val score = titleScore * 2 + artistScore * 1.5 + lengthScore + own - unwanted - rank * 0.08
+            if (best == null || score > best!!.first) best = score to c
+        }
+        best?.takeIf { it.first >= 1.6 }?.let { return it.second }
+        // "Last Christmas (из фильма …)": the note in brackets is often not on YouTube.
+        val bare = title.replace(Regex("\\s*[(\\[][^)\\]]*[)\\]]"), "").trim()
+        return if (bare.isNotEmpty() && bare != title) match(artist, bare, durationMs) else null
+    }
+
+    private fun words(s: String): Set<String> =
+        s.lowercase().split(NON_WORD).filter { it.length > 1 || it.any(Char::isDigit) }
+            .filter { it !in STOP_WORDS }.toSet()
+
     /** A track to start "Моя волна" from when nothing else is at hand: today's first hit. */
     fun anyHitVideoId(): String? = runCatching {
         youtubeMusicChannel().shelves.flatMap { it.items }.filterIsInstance<YtmItem.Track>().firstOrNull()?.track?.videoId
@@ -302,7 +349,11 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
             .post(payload.toString().toRequestBody(JSON))
             .build()
         try {
-            client.newCall(request).execute().use { return JSONObject(it.body?.string().orEmpty()) }
+            client.newCall(request).execute().use {
+                val root = JSONObject(it.body?.string().orEmpty())
+                if (visitorData == null) (root.ptr("/responseContext/visitorData") as? String)?.takeIf { v -> v.isNotBlank() }?.let { v -> visitorData = v }
+                return root
+            }
         } catch (e: IOException) {
             throw YtmException("Нет связи с YouTube")
         } catch (e: org.json.JSONException) {
@@ -318,11 +369,16 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
      */
     internal fun visitor(): String? {
         visitorData?.let { return it }
-        return runCatching { call("browse", JSONObject().put("browseId", "FEmusic_home"), null) }.getOrNull()
-            .let { visitorData }
+        runCatching { call("browse", JSONObject().put("browseId", "FEmusic_home"), null) }
+        if (visitorData == null) runCatching { youtube("browse", JSONObject().put("browseId", "FEwhat_to_watch")) }
+        return visitorData
     }
 
+    /** Until when music.youtube.com is taken as unreachable, so nothing waits on it again and again. */
+    @Volatile private var musicDownUntil = 0L
+
     private fun call(endpoint: String, payload: JSONObject, continuation: String?): JSONObject {
+        if (System.currentTimeMillis() < musicDownUntil) throw YtmException(NO_MUSIC)
         payload.put("context", JSONObject().put("client", JSONObject()
             .put("clientName", "WEB_REMIX").put("clientVersion", WEB_VERSION).put("hl", "en")
             .apply { visitorData?.let { put("visitorData", it) } }))
@@ -348,7 +404,8 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
                 return root
             }
         } catch (e: IOException) {
-            throw YtmException("Нет связи с YouTube Music")
+            musicDownUntil = System.currentTimeMillis() + MUSIC_RETRY_MS
+            throw YtmException(NO_MUSIC)
         } catch (e: org.json.JSONException) {
             throw YtmException.schema()
         }
@@ -413,6 +470,12 @@ class InnerTube(baseClient: OkHttpClient, private val cookies: () -> CookieJar? 
         private const val PLAYER_VERSION = "1.65.10"
         private const val YT_WEB_VERSION = "2.20261201.00.00"
         private const val YT_TOKEN = "yt:"
+        private const val NO_MUSIC = "Нет связи с YouTube Music"
+        private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
+        private const val MUSIC_RETRY_MS = 3 * 60 * 1000L
+        private val UNWANTED = listOf("cover", "karaoke", "караоке", "live", "концерт", "remix", "ремикс", "sped up",
+            "slowed", "nightcore", "instrumental", "минус", "8d", "reverb", "bass boosted", "lyrics video")
+        private val STOP_WORDS = setOf("the", "feat", "ft", "official", "video", "audio", "music", "lyrics", "remastered", "version", "with")
         const val PLAYER_USER_AGENT =
             "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
         private val JSON = "application/json".toMediaType()

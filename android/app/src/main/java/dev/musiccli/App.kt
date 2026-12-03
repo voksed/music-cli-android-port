@@ -22,7 +22,11 @@ class App : Application() {
     val oauth by lazy { OAuthClient(http) }
     val innerTube by lazy { InnerTube(http) { (accounts.session.value as? Session.Cookies)?.jar } }
     val dataApi by lazy { DataApi(http, oauth, accounts) }
-    val catalog by lazy { Catalog(innerTube, dataApi, accounts) }
+    val history by lazy { dev.musiccli.library.History(java.io.File(filesDir, "history.json")) }
+    val playlists by lazy { dev.musiccli.library.PlaylistStore(java.io.File(filesDir, "playlists.json")) }
+    val recommender by lazy { dev.musiccli.library.Recommender(innerTube, history) }
+    val importer by lazy { dev.musiccli.library.Importer(this, http) }
+    val catalog by lazy { Catalog(innerTube, dataApi, accounts, playlists, recommender) }
     val radio by lazy { RadioCatalog(http) }
     val lyrics by lazy { LyricsRepository(http, cacheDir) }
     val settings by lazy { Settings(getSharedPreferences("settings", MODE_PRIVATE)) }

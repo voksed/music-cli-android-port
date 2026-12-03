@@ -173,6 +173,13 @@ fun SettingsScreen() {
             File(context.cacheDir, "lyrics").deleteRecursively()
             app.player.say("Кэш текстов очищен")
         }) { Text("Очистить кэш текстов") }
+        OutlinedButton(onClick = {
+            app.history.clear()
+            app.recommender.invalidate()
+            app.player.say("История прослушиваний очищена: рекомендации начнутся заново")
+        }) { Text("Очистить историю и рекомендации") }
+        Text("«Для тебя» на главной собирается из истории прослушиваний на YouTube. Она хранится только на телефоне",
+            color = Muted, fontSize = 13.sp)
         Text("Скачанные треки лежат в Music/music-cli", color = Muted, fontSize = 13.sp)
 
         Spacer(Modifier.height(16.dp))
