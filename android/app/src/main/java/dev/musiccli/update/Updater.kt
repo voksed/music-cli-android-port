@@ -80,9 +80,13 @@ class Updater(private val context: Context, http: OkHttpClient, private val pref
                     .header("User-Agent", "music-cli-android/${currentVersion}")
                     .build()
                 client.newCall(request).execute().use { r ->
-                    if (r.code == 404) return@use null
-                    if (!r.isSuccessful) error("GitHub ответил ${r.code}")
-                    JSONObject(r.body?.string().orEmpty())
+                    when {
+                        r.code == 404 -> null
+                        // The anonymous API allows 60 calls an hour per IP, shared behind NAT.
+                        r.code == 403 || r.code == 429 -> fromReleasePage()
+                        !r.isSuccessful -> error("GitHub ответил ${r.code}")
+                        else -> JSONObject(r.body?.string().orEmpty())
+                    }
                 }
             }
             prefs.edit().putLong("last_check", System.currentTimeMillis()).apply()
@@ -100,6 +104,26 @@ class Updater(private val context: Context, http: OkHttpClient, private val pref
                 { if (quiet) UpdateState.Idle else UpdateState.Failed("Не удалось проверить обновления: ${it.message}") },
             )
         }
+    }
+
+    /**
+     * Without the API: github.com/<repo>/releases/latest redirects to the newest tag, and the
+     * APK has a fixed download URL. Returns the same shape as the API (no notes or size).
+     */
+    private fun fromReleasePage(): JSONObject? {
+        val noRedirects = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        val page = noRedirects.newCall(Request.Builder().url("https://github.com/$REPO/releases/latest")
+            .header("User-Agent", "music-cli-android/${currentVersion}").build()).execute().use { it.header("Location") }
+            ?: return null
+        val tag = page.substringAfter("/releases/tag/", "").substringBefore('?').takeIf { it.isNotEmpty() } ?: return null
+        return JSONObject()
+            .put("tag_name", tag)
+            .put("body", "")
+            .put("html_url", page)
+            .put("assets", org.json.JSONArray().put(JSONObject()
+                .put("name", APK_NAME)
+                .put("size", 0)
+                .put("browser_download_url", "https://github.com/$REPO/releases/download/$tag/$APK_NAME")))
     }
 
     fun dismiss() {
